@@ -72,8 +72,8 @@ export class CharacterRuntime {
         return this.currentSceneMood;
     }
 
-    setSurfaceState(surfacePatch = {}) {
-        const normalizedSurface = normalizePersonaSurfaceState(surfacePatch, this.currentSurface);
+    setSurfaceState(surfacePatch = {}, { replace = false } = {}) {
+        const normalizedSurface = normalizePersonaSurfaceState(surfacePatch, replace ? {} : this.currentSurface);
         this.currentRoleState = this.stateMachine.transition(normalizedSurface);
         this.currentSurface = this.currentRoleState.surface;
         this.scheduler.setSurface(this.currentSurface);
@@ -87,7 +87,7 @@ export class CharacterRuntime {
     applyPayload(payload = {}, context = {}) {
         const normalizedSurface = createPersonaSurfaceFromPayload(payload, {
             ...context,
-            previousSurface: this.currentSurface
+            previousSurface: context.replaceSurface ? {} : this.currentSurface
         });
         this.currentRoleState = this.stateMachine.transition(normalizedSurface, context);
         const surface = this.currentRoleState.surface;
@@ -109,16 +109,19 @@ export class CharacterRuntime {
             source: surface.source
         });
 
+        const catalog = this.driver?.getMotionCatalog?.();
         const motion = selectMotionForSurface(surface, {
+            catalog,
             availableActions: this.driver?.getAvailableMotions?.() || [],
             currentMotion: this.driver?.getCurrentMotion?.() || '',
             allowLegacyActionMotion: Boolean(context.allowLegacyActionMotion),
             allowExperimentalMotion: Boolean(context.allowExperimentalMotion || context.allowExperimental),
-            allowExpressiveMotion: this.shouldAllowExpressiveMotion(surface, context),
+            allowExpressiveMotion: catalog && context.allowExpressiveMotion === false ? false : this.shouldAllowExpressiveMotion(surface, context),
             random: context.random
         });
         const playedMotion = motion
             ? this.driver?.playMotion?.(motion, {
+                owner: context.motionOwner,
                 allowExperimental: Boolean(context.allowExperimentalMotion || context.allowExperimental)
             })
             : false;

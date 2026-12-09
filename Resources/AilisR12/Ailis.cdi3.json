@@ -1,0 +1,480 @@
+{
+	"Version": 3,
+	"Parameters": [
+		{
+			"Id": "ParamAilisAngleX",
+			"GroupId": "",
+			"Name": "AilisAngleX"
+		},
+		{
+			"Id": "ParamAilisAngleY",
+			"GroupId": "",
+			"Name": "AilisAngleY"
+		},
+		{
+			"Id": "ParamAilisAngleZ",
+			"GroupId": "",
+			"Name": "AilisAngleZ"
+		},
+		{
+			"Id": "ParamLean",
+			"GroupId": "",
+			"Name": "Lean"
+		},
+		{
+			"Id": "ParamBreath",
+			"GroupId": "",
+			"Name": "Breath"
+		},
+		{
+			"Id": "ParamWeight",
+			"GroupId": "",
+			"Name": "Weight"
+		},
+		{
+			"Id": "ParamShoulderL",
+			"GroupId": "",
+			"Name": "ShoulderL"
+		},
+		{
+			"Id": "ParamElbowL",
+			"GroupId": "",
+			"Name": "ElbowL"
+		},
+		{
+			"Id": "ParamWristL",
+			"GroupId": "",
+			"Name": "WristL"
+		},
+		{
+			"Id": "ParamPoseL",
+			"GroupId": "",
+			"Name": "PoseL"
+		},
+		{
+			"Id": "ParamKneeL",
+			"GroupId": "",
+			"Name": "KneeL"
+		},
+		{
+			"Id": "ParamAnkleL",
+			"GroupId": "",
+			"Name": "AnkleL"
+		},
+		{
+			"Id": "ParamShoulderR",
+			"GroupId": "",
+			"Name": "ShoulderR"
+		},
+		{
+			"Id": "ParamElbowR",
+			"GroupId": "",
+			"Name": "ElbowR"
+		},
+		{
+			"Id": "ParamWristR",
+			"GroupId": "",
+			"Name": "WristR"
+		},
+		{
+			"Id": "ParamPoseR",
+			"GroupId": "",
+			"Name": "PoseR"
+		},
+		{
+			"Id": "ParamKneeR",
+			"GroupId": "",
+			"Name": "KneeR"
+		},
+		{
+			"Id": "ParamAnkleR",
+			"GroupId": "",
+			"Name": "AnkleR"
+		},
+		{
+			"Id": "ParamEyeLOpen",
+			"GroupId": "",
+			"Name": "EyeLOpen"
+		},
+		{
+			"Id": "ParamEyeROpen",
+			"GroupId": "",
+			"Name": "EyeROpen"
+		},
+		{
+			"Id": "ParamEyeBallX",
+			"GroupId": "",
+			"Name": "EyeBallX"
+		},
+		{
+			"Id": "ParamEyeBallY",
+			"GroupId": "",
+			"Name": "EyeBallY"
+		},
+		{
+			"Id": "ParamMouthForm",
+			"GroupId": "",
+			"Name": "MouthForm"
+		},
+		{
+			"Id": "ParamBrowLY",
+			"GroupId": "",
+			"Name": "BrowLY"
+		},
+		{
+			"Id": "ParamBrowRY",
+			"GroupId": "",
+			"Name": "BrowRY"
+		},
+		{
+			"Id": "ParamHairFollow",
+			"GroupId": "",
+			"Name": "HairFollow"
+		},
+		{
+			"Id": "ParamFringeFollow",
+			"GroupId": "",
+			"Name": "FringeFollow"
+		},
+		{
+			"Id": "ParamLockFollowL",
+			"GroupId": "",
+			"Name": "LockFollowL"
+		},
+		{
+			"Id": "ParamLockFollowR",
+			"GroupId": "",
+			"Name": "LockFollowR"
+		},
+		{
+			"Id": "ParamSkirtFollow",
+			"GroupId": "",
+			"Name": "SkirtFollow"
+		},
+		{
+			"Id": "ParamMouthOpenY",
+			"GroupId": "",
+			"Name": "MouthOpenY"
+		}
+	],
+	"ParameterGroups": [],
+	"Parts": [],
+	"Drawables": [
+		{
+			"Id": "BackCore",
+			"Name": "后发 · 中央底片"
+		},
+		{
+			"Id": "BackL",
+			"Name": "后发 · 画面左"
+		},
+		{
+			"Id": "BackR",
+			"Name": "后发 · 画面右"
+		},
+		{
+			"Id": "ThighL",
+			"Name": "左大腿"
+		},
+		{
+			"Id": "CalfL",
+			"Name": "左膝下至袜口"
+		},
+		{
+			"Id": "SockL",
+			"Name": "左袜身与交叉绑带"
+		},
+		{
+			"Id": "RuffleL",
+			"Name": "左袜口褶边"
+		},
+		{
+			"Id": "ShoeL",
+			"Name": "左圆头鞋"
+		},
+		{
+			"Id": "ThighR",
+			"Name": "右大腿"
+		},
+		{
+			"Id": "CalfR",
+			"Name": "右膝下至袜口"
+		},
+		{
+			"Id": "SockR",
+			"Name": "右袜身与交叉绑带"
+		},
+		{
+			"Id": "RuffleR",
+			"Name": "右袜口褶边"
+		},
+		{
+			"Id": "ShoeR",
+			"Name": "右圆头鞋"
+		},
+		{
+			"Id": "UpperL",
+			"Name": "左上臂 · 含肩头"
+		},
+		{
+			"Id": "ForeL",
+			"Name": "左前臂 · 肘部搭接"
+		},
+		{
+			"Id": "HandL",
+			"Name": "左手 · 自然展开"
+		},
+		{
+			"Id": "UpperR",
+			"Name": "右上臂 · 含肩头"
+		},
+		{
+			"Id": "ForeR",
+			"Name": "右前臂 · 肘部搭接"
+		},
+		{
+			"Id": "HandR",
+			"Name": "右手 · 自然展开"
+		},
+		{
+			"Id": "CollarBack",
+			"Name": "后领褶"
+		},
+		{
+			"Id": "Neck",
+			"Name": "颈部 · 延伸至下颌内"
+		},
+		{
+			"Id": "Skirt",
+			"Name": "黑裙与裙底花边"
+		},
+		{
+			"Id": "Bodice",
+			"Name": "胸衣与肩带"
+		},
+		{
+			"Id": "Belt",
+			"Name": "束腰与交叉系带"
+		},
+		{
+			"Id": "CollarFront",
+			"Name": "前领褶与领下接缝"
+		},
+		{
+			"Id": "PuffL",
+			"Name": "左泡袖"
+		},
+		{
+			"Id": "CuffL",
+			"Name": "左袖口与花边"
+		},
+		{
+			"Id": "PuffR",
+			"Name": "右泡袖"
+		},
+		{
+			"Id": "CuffR",
+			"Name": "右袖口与花边"
+		},
+		{
+			"Id": "Apron",
+			"Name": "白围裙 · 去除旧腰绳残片"
+		},
+		{
+			"Id": "Bow",
+			"Name": "黑色领结"
+		},
+		{
+			"Id": "Jaw",
+			"Name": "仰头 · 下颌底面"
+		},
+		{
+			"Id": "EarScreenL",
+			"Name": "左耳"
+		},
+		{
+			"Id": "EarScreenR",
+			"Name": "右耳"
+		},
+		{
+			"Id": "Face",
+			"Name": "无五官脸底 · 完整额头"
+		},
+		{
+			"Id": "WhiteR",
+			"Name": "左眼白"
+		},
+		{
+			"Id": "IrisR",
+			"Name": "左虹膜"
+		},
+		{
+			"Id": "LashUpperR",
+			"Name": "左上睫毛"
+		},
+		{
+			"Id": "LashLowerR",
+			"Name": "左下眼线"
+		},
+		{
+			"Id": "LidR",
+			"Name": "左闭眼替换"
+		},
+		{
+			"Id": "BrowR",
+			"Name": "左眉"
+		},
+		{
+			"Id": "WhiteL",
+			"Name": "右眼白"
+		},
+		{
+			"Id": "IrisL",
+			"Name": "右虹膜"
+		},
+		{
+			"Id": "LashUpperL",
+			"Name": "右上睫毛"
+		},
+		{
+			"Id": "LashLowerL",
+			"Name": "右下眼线"
+		},
+		{
+			"Id": "LidL",
+			"Name": "右闭眼替换"
+		},
+		{
+			"Id": "BrowL",
+			"Name": "右眉"
+		},
+		{
+			"Id": "Nose",
+			"Name": "鼻尖"
+		},
+		{
+			"Id": "Lips",
+			"Name": "闭口微笑"
+		},
+		{
+			"Id": "MouthInside",
+			"Name": "口腔与唇线"
+		},
+		{
+			"Id": "Teeth",
+			"Name": "上齿亮部"
+		},
+		{
+			"Id": "Tongue",
+			"Name": "舌面"
+		},
+		{
+			"Id": "SideL",
+			"Name": "左侧发束"
+		},
+		{
+			"Id": "SideR",
+			"Name": "右侧发束"
+		},
+		{
+			"Id": "Roots",
+			"Name": "发根底帽"
+		},
+		{
+			"Id": "BangL",
+			"Name": "左刘海"
+		},
+		{
+			"Id": "BangR",
+			"Name": "右刘海"
+		},
+		{
+			"Id": "BangC",
+			"Name": "中央刘海"
+		},
+		{
+			"Id": "PitchCrown",
+			"Name": "俯视发旋替换"
+		},
+		{
+			"Id": "Clip",
+			"Name": "白缎 Ailis 发卡"
+		},
+		{
+			"Id": "E1L",
+			"Name": "自然下垂L"
+		},
+		{
+			"Id": "E1R",
+			"Name": "自然下垂R"
+		},
+		{
+			"Id": "E2L",
+			"Name": "张掌招手L"
+		},
+		{
+			"Id": "E2R",
+			"Name": "张掌招手R"
+		},
+		{
+			"Id": "E3L",
+			"Name": "掌心向上L"
+		},
+		{
+			"Id": "E3R",
+			"Name": "掌心向上R"
+		},
+		{
+			"Id": "E4L",
+			"Name": "指向L"
+		},
+		{
+			"Id": "E4R",
+			"Name": "指向R"
+		},
+		{
+			"Id": "E5L",
+			"Name": "轻握拳L"
+		},
+		{
+			"Id": "E5R",
+			"Name": "轻握拳R"
+		},
+		{
+			"Id": "E6L",
+			"Name": "剪刀手L"
+		},
+		{
+			"Id": "E6R",
+			"Name": "剪刀手R"
+		},
+		{
+			"Id": "E7L",
+			"Name": "指尖比心L"
+		},
+		{
+			"Id": "E7R",
+			"Name": "指尖比心R"
+		},
+		{
+			"Id": "E8L",
+			"Name": "捧脸L"
+		},
+		{
+			"Id": "E8R",
+			"Name": "捧脸R"
+		},
+		{
+			"Id": "TendrilR",
+			"Name": "耳前细发 · 左向"
+		},
+		{
+			"Id": "Fan",
+			"Name": "鬓发 · 下层发尾"
+		},
+		{
+			"Id": "ChinShade",
+			"Name": "仰角 · 下颌转折柔影"
+		}
+	]
+}

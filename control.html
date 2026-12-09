@@ -68,34 +68,10 @@
                 <section class="panel-section section-character" id="section-character">
                     <div class="section-head">
                         <div class="section-title">我的人物</div>
-                        <div class="section-copy">管理正在使用的人物，以及本地人物包。</div>
+                        <div class="section-copy">AILIS R12 · 银发女仆</div>
                     </div>
                     <div class="section-body">
-                        <div class="character-profile">
-                        <img id="character-default-preview" src="./Resources/Emotes/ailis/wave.png" alt="AILIS" width="88" height="110">
-                        <div class="field">
-                            <div class="field-meta">
-                                <span class="field-label">当前启用</span>
-                                <span class="field-value" id="character-active-type">默认</span>
-                            </div>
-                            <div class="field-help" id="character-active-summary">正在读取人物资产状态...</div>
-                        </div>
-                        </div>
-
-                        <div class="field-actions">
-                            <button id="character-install-folder-btn" class="ghost-btn" type="button">安装本地包</button>
-                            <button id="character-reset-active-btn" class="danger-btn" type="button">恢复默认人物</button>
-                        </div>
-
-                        <div class="field">
-                            <div class="field-meta">
-                                <span class="field-label">已安装人物包 / 皮肤包</span>
-                            </div>
-                            <div id="character-pack-list" class="asset-pack-list">
-                                <div class="field-help">还没有安装本地人物包。</div>
-                            </div>
-                            <div class="field-help" id="character-pack-root">安装目录读取中...</div>
-                        </div>
+                        <p>人物、表情和动作随应用安装，无需下载或导入模型。</p>
                     </div>
                 </section>
                 <section class="panel-section section-display" id="section-appearance">
@@ -111,6 +87,7 @@
                             <select id="pet-scale"></select>
                         </label>
 
+                        <div hidden inert aria-hidden="true" style="display:none">
                         <label class="field">
                             <div class="field-meta">
                                 <span class="field-label">渲染风格</span>
@@ -236,6 +213,7 @@
                                 </label>
                             </div>
                         </details>
+                        </div>
 
                         <label class="field inline">
                             <div>
@@ -251,7 +229,7 @@
                                 <label class="field inline">
                                     <div>
                                         <div class="field-label">实时鼠标热区</div>
-                                        <div class="field-help">透明窗口会点击穿透，人物热区会根据 VRM 当前动作和位置实时跟随。</div>
+                                        <div class="field-help">透明区域允许点击穿透，人物热区跟随当前动作。</div>
                                     </div>
                                     <input id="pet-mouse-hit-test-enabled" type="checkbox">
                                 </label>

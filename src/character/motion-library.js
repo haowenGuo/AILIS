@@ -372,6 +372,20 @@ export function selectMotionForSurface(surface = {}, options = {}) {
     const allowExpressiveMotion = Boolean(options.allowExpressiveMotion || options.allowExpressive);
     const allowLegacyActionMotion = Boolean(options.allowLegacyActionMotion);
     const allowExperimentalMotion = Boolean(options.allowExperimentalMotion || options.allowExperimental);
+    // Renderer-local, code-owned clips are not VRMA intake IDs. Never fall
+    // through to the VRM catalog for an unsupported or disabled local cue.
+    const catalog = options.catalog;
+    if (catalog) {
+        if (!allowExpressiveMotion && !allowLegacyActionMotion)
+            return null;
+        const explicit = hasExplicitLegacyAction && allowLegacyActionMotion;
+        const ids = explicit ? [catalog.aliases.get(explicitLegacyAction)] :
+            catalog.gestures.get(getGestureIntentForSurface(surface)) || [];
+        const supported = ids.filter(id => available.has(id));
+        const alternatives = supported.filter(id => id !== currentMotion);
+        const id = pickCandidate(alternatives.length ? alternatives : supported, random);
+        return id ? { id } : null;
+    }
 
     let candidates = hasExplicitLegacyAction && allowLegacyActionMotion && explicitLegacyMotion && explicitLegacyAction !== 'dance'
         ? [explicitLegacyMotion.id]

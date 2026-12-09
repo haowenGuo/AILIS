@@ -77,14 +77,7 @@ contextBridge.exposeInMainWorld('ailisDesktop', {
             return file?.path || '';
         }
     },
-    assetPacks: {
-        list: () => ipcRenderer.invoke('ailis:asset-packs-list'),
-        installFromFolder: () => ipcRenderer.invoke('ailis:asset-packs-install-folder'),
-        installSample: () => ipcRenderer.invoke('ailis:asset-packs-install-sample'),
-        activate: (payload) => ipcRenderer.invoke('ailis:asset-packs-activate', payload || {}),
-        resetActive: (payload) => ipcRenderer.invoke('ailis:asset-packs-reset-active', payload || {}),
-        uninstall: (payload) => ipcRenderer.invoke('ailis:asset-packs-uninstall', payload || {})
-    },
+
     memory: {
         getSnapshot: (payload) => ipcRenderer.invoke('ailis:memory-snapshot', payload || {}),
         search: (payload) => ipcRenderer.invoke('ailis:memory-search', payload || {}),

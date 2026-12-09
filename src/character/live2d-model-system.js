@@ -1,0 +1,682 @@
+// Model/rendering stack: A8Chann/dsh-pet-live2d, revision 33af35439802d0558a1c5d98528256679070aa21 (MIT).
+// Reuses its Pixi/Cubism bundle, full-resolution texture strategy and post-save
+// parameter seam. This adapter does NOT import its DSH agent, prompts or UI.
+import { createPersonaSurfaceFromPayload } from './persona-surface.js';
+import { CharacterRuntime } from './character-runtime.js';
+import { publishCompanionMouth } from '../companion-performance.js';
+export const LIVE2D_RUNTIME_HASHES = Object.freeze({
+    core: '25ae938cb4fe282ce189b357bcc97e603d1e1f7ec78bf04150d401c23cdc792f',
+    vendor: '5614646efe5fab218317c0adc8ea2c6fe979212ed08de693e46bccbb8bb0c845'
+});
+export const WHALE_EMOTIONS = Object.freeze({
+    happy: '开心兴奋', shy: '脸红', sad: '悲伤', angry: '生气', surprised: '感叹号',
+    love: '爱心眼', victory: '星星眼', suspicious: '问号', bored: '呆呆眼'
+});
+const clamp = value => Math.max(0, Math.min(1, Number(value) || 0));
+const finiteRange = (value, fallback, min, max) => Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+// Cubism audio-input convention: RMS * gain -> [0, 1] -> smoothing.
+// Gain is calibrated per pack, NOT a universal expression/voice preset.
+export function normalizeLive2DLipSync(settings = {}) {
+    return {
+        gain: finiteRange(settings?.gain, 1, 0.1, 10),
+        noiseFloor: finiteRange(settings?.noiseFloor, 0, 0, 0.05),
+        smoothingSeconds: finiteRange(settings?.smoothingSeconds, 0.05, 0.005, 0.2)
+    };
+}
+export function stepLive2DMouth(previous, rms, deltaSeconds, settings = {}) {
+    const { gain, noiseFloor, smoothingSeconds } = normalizeLive2DLipSync(settings);
+    const level = Number.isFinite(rms) ? Math.max(0, rms) : 0;
+    const target = level <= noiseFloor ? 0 : clamp(level * gain);
+    const current = clamp(previous);
+    const dt = Math.max(0, Math.min(0.12, Number(deltaSeconds) || 0));
+    const value = current + (target - current) * (1 - Math.exp(-dt / smoothingSeconds));
+    return dt > 0 && target === 0 && value < 0.001 ? 0 : value;
+}
+const ease = value => 0.5 - 0.5 * Math.cos(Math.PI * clamp(value));
+const fadeSeconds = value => Number.isFinite(value) && value >= 0 ? Math.min(10, value) : 1;
+const fadeProgress = (elapsed, seconds) => seconds === 0 ? 1 : ease(elapsed / (seconds * 1000));
+const identity = { scale: 1, offset: 0 };
+// Keep expressions as affine transforms of THIS frame's motion, not captured
+// absolute model values. Thus a Multiply eye expression preserves live blinking.
+export function sampleLive2DExpression(expression, now) {
+    const result = new Map();
+    if (!expression || now >= expression.until)
+        return result;
+    const incoming = expression.parameters.length ? fadeProgress(now - expression.start, expression.fadeIn)
+        * fadeProgress(expression.until - now, expression.fadeOut) : 0;
+    const outgoing = expression.from?.size ? 1 - fadeProgress(now - expression.start, expression.previousFadeOut) : 0;
+    const total = Math.max(1, incoming + outgoing);
+    const pose = new Map();
+    for (const parameter of expression.parameters) {
+        const old = pose.get(parameter.Id) || identity;
+        const offset = blendLive2DParameter(old.offset, parameter);
+        pose.set(parameter.Id, { offset, scale: blendLive2DParameter(old.scale + old.offset, parameter) - offset });
+    }
+    for (const id of new Set([...pose.keys(), ...(outgoing > 0 ? expression.from.keys() : [])])) {
+        const a = expression.from?.get(id) || identity, b = pose.get(id) || identity;
+        result.set(id, {
+            scale: 1 + ((a.scale - 1) * outgoing + (b.scale - 1) * incoming) / total,
+            offset: (a.offset * outgoing + b.offset * incoming) / total
+        });
+    }
+    return result;
+}
+let vendorPromise;
+async function loadVerifiedScript(url, expectedHash) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+    if (!response.ok)
+        throw new Error(`Live2D runtime HTTP ${response.status}`);
+    const bytes = await response.arrayBuffer();
+    if (bytes.byteLength > 2 * 1024 * 1024)
+        throw new Error('Live2D runtime exceeds prototype budget');
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const hash = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
+    if (hash !== expectedHash)
+        throw new Error('Live2D runtime checksum mismatch; refusing to execute unreviewed code');
+    const blob = URL.createObjectURL(new Blob([bytes], { type: 'text/javascript' }));
+    try {
+        await new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = blob;
+            script.onload = () => { script.remove(); resolve(); };
+            script.onerror = () => { script.remove(); reject(new Error('Live2D runtime script failed')); };
+            document.head.appendChild(script);
+        });
+    }
+    finally {
+        URL.revokeObjectURL(blob);
+    }
+}
+async function getVendor(runtime) {
+    if (!vendorPromise) {
+        vendorPromise = (async () => {
+            await loadVerifiedScript(runtime.coreUrl, LIVE2D_RUNTIME_HASHES.core);
+            await loadVerifiedScript(runtime.vendorUrl, LIVE2D_RUNTIME_HASHES.vendor);
+            const vendor = window.__dshLive2dPetVendor;
+            if (!window.Live2DCubismCore || !vendor)
+                throw new Error('Missing Live2D runtime exports');
+            vendor.extensions.add(vendor.Live2DPlugin);
+            vendor.configureCubismSDK({ memorySizeMB: 64 });
+            return vendor;
+        })().catch(error => { vendorPromise = null; throw error; });
+    }
+    return vendorPromise;
+}
+export function blendLive2DParameter(base, parameter, weight = 1) {
+    const value = Number(parameter.Value) || 0;
+    if (parameter.Blend === 'Multiply')
+        return base * (1 + (value - 1) * weight);
+    if (parameter.Blend === 'Overwrite')
+        return base + (value - base) * weight;
+    return base + value * weight;
+}
+// Opt-in only: the silver maid uses the 15 approved linear Cubism tracks.
+// No scripts from an asset pack, no inference from conversation text.
+const maidTracks = ['Idle', 'Listen', 'Think', 'Smile', 'Welcome', 'Wink', 'Present', 'Cheer', 'Surprise', 'Curious', 'Agree', 'Decline', 'Sleepy', 'Thanks', 'Speak'];
+const maidAliases = new Map([
+    ...maidTracks.map(name => [name.toLowerCase(), name]),
+    ['greeting', 'Welcome'], ['wave', 'Welcome'], ['farewell', 'Smile'], ['goodbye', 'Smile'],
+    ['nod', 'Agree'], ['approval', 'Agree'], ['success', 'Cheer'], ['celebrate', 'Cheer'],
+    ['surprised', 'Surprise'], ['listening', 'Listen'], ['thinking', 'Think'], ['working', 'Think'],
+    ['speaking', 'Speak'], ['refuse', 'Decline'], ['explain', 'Present'], ['thank', 'Thanks']
+]);
+const maidCatalog = {
+    aliases: maidAliases,
+    gestures: new Map([
+        ['greeting', ['Welcome']], ['farewell', ['Smile']], ['listening', ['Listen']],
+        ['smile', ['Smile']], ['wink', ['Wink']], ['present', ['Present']], ['curious', ['Curious']],
+        ['agree', ['Agree']], ['decline', ['Decline']], ['sleepy', ['Sleepy']], ['thanks', ['Thanks']],
+        ['thinking', ['Think']], ['working', ['Think']], ['approval', ['Agree']],
+        ['success', ['Cheer']], ['celebrate', ['Cheer']], ['surprised', ['Surprise']]
+    ])
+};
+const faceDuration = { short: 2600, medium: 5000, long: 7500, hold: 10000 };
+function weightedFace(parameters, weight) {
+    return parameters.flatMap(p => {
+        if (p.Blend === 'Overwrite')
+            return [
+                { Id: p.Id, Blend: 'Multiply', Value: 1 - weight }, { Id: p.Id, Blend: 'Add', Value: p.Value * weight }
+            ];
+        const base = p.Blend === 'Multiply' ? 1 : 0;
+        return [{ ...p, Value: base + (p.Value - base) * weight }];
+    });
+}
+const smooth = (x) => { const t = clamp(x); return t * t * (3 - 2 * t); };
+class MaidPerformance {
+    static async create(modelUrl, motions, parameters) {
+        const clips = new Map();
+        const ids = new Set(['AilisAngleX', 'AilisAngleY', 'AilisAngleZ', 'EyeLOpen', 'EyeROpen', 'EyeBallX', 'EyeBallY',
+            'BrowLY', 'BrowRY', 'MouthForm', 'MouthOpenY', 'Breath', 'Lean', 'Weight', 'ShoulderL', 'ShoulderR', 'ElbowL',
+            'ElbowR', 'WristL', 'WristR', 'HairFollow', 'LockFollowL', 'LockFollowR', 'FringeFollow', 'SkirtFollow'].map(k => 'Param' + k));
+        await Promise.all(maidTracks.map(async (name) => {
+            const file = motions?.[name]?.[0]?.File;
+            if (file !== name + '.motion3.json')
+                throw Error('Missing interaction clip: ' + name);
+            const response = await fetch(new URL(file, modelUrl), { signal: AbortSignal.timeout(15000) });
+            if (!response.ok)
+                throw Error('Interaction clip HTTP ' + response.status);
+            const { Meta, Curves } = await response.json();
+            const length = Meta.Duration * 60;
+            if (Meta.Fps !== 60 || !Number.isInteger(length) || length < 1 || length > 720 ||
+                Curves.length !== ids.size || new Set(Curves.map(c => c.Id)).size !== ids.size)
+                throw Error('Invalid interaction tracks: ' + name);
+            const curves = Curves.map(({ Id, Segments }) => {
+                if (!ids.has(Id) || !parameters.has(Id) || Segments.length !== length * 3 + 2 || Segments[0] !== 0)
+                    throw Error('Invalid interaction channel: ' + name);
+                const samples = new Float32Array(length + 1);
+                for (let i = 0; i <= length; i++) {
+                    if ((i && Segments[3 * i - 1] !== 0) || !Number.isFinite(Segments[3 * i]) ||
+                        Math.abs(Segments[3 * i] - i / 60) > 1e-6 || !Number.isFinite(Segments[3 * i + 1]) || Math.abs(Segments[3 * i + 1]) > 180)
+                        throw Error('Invalid interaction key: ' + name);
+                    samples[i] = Segments[3 * i + 1];
+                }
+                const lag = Id.startsWith('ParamWrist') ? .085 : Id.startsWith('ParamElbow') ? .04 : 0;
+                const span = /Eye|Brow|Mouth/.test(Id) ? .19 : /Shoulder|Elbow|Wrist/.test(Id) ? .55 : .44;
+                return { Id, samples, lag, span };
+            });
+            clips.set(name, { duration: Meta.Duration, curves });
+        }));
+        return new MaidPerformance(clips);
+    }
+    constructor(clips) {
+        this.clips = clips;
+        this.name = 'Idle';
+        this.owner = 'idle';
+        this.t = 0;
+        this.clock = 0;
+        this.pose = {};
+        this.gaze = [0, 0];
+        this.target = [0, 0];
+        this.focus = 0;
+        this.attention = 0;
+        this.last = performance.now();
+        this.closed = false;
+    }
+    play(action, owner = 'cue') {
+        const name = maidAliases.get(String(action).trim().toLowerCase());
+        if (!name)
+            return false;
+        this.from = { ...this.pose };
+        this.t = 0;
+        this.name = name;
+        this.owner = name === 'Idle' ? 'idle' : owner;
+        this.closed = false;
+        return true;
+    }
+    closeMouth() {
+        this.closed = true;
+        this.pose.ParamMouthOpenY = 0;
+        if (this.from)
+            this.from.ParamMouthOpenY = 0;
+    }
+    step(now, set, speaking) {
+        const dt = Math.min(.1, Math.max(0, (now - this.last) / 1000));
+        this.last = now;
+        this.clock += dt;
+        this.t += dt;
+        const current = this.clips.get(this.name);
+        if (this.t >= current.duration) {
+            if (this.name === 'Idle')
+                this.t %= current.duration;
+            else
+                this.play('Idle');
+        }
+        const frame = this.t * 60, i = Math.floor(frame), u = frame - i;
+        this.attention = Math.max(0, this.attention - dt);
+        this.focus += ((this.attention > 0 ? 1 : 0) - this.focus) * (1 - Math.exp(-dt / (this.attention > 0 ? .12 : .35)));
+        for (const { Id, samples, lag, span } of this.clips.get(this.name).curves) {
+            let v = samples[i] + (samples[Math.min(i + 1, samples.length - 1)] - samples[i]) * u;
+            if (this.from?.[Id] !== undefined)
+                v = this.from[Id] + (v - this.from[Id]) * smooth((this.t - lag) / span);
+            if (Id === 'ParamMouthOpenY' && (speaking || this.closed || this.name === 'Speak'))
+                v = 0;
+            if (Id === 'ParamBreath')
+                v = (1 - Math.cos(this.clock * 1.51 + .21 * Math.sin(this.clock * .87))) * .46;
+            const pose = this.scheduledPose;
+            if (pose && this.name === 'Idle') {
+                if (Id === 'ParamLean')
+                    v += pose.roll * pose.bodyWeight * 57.3;
+                if (Id === 'ParamAilisAngleZ')
+                    v += pose.headRoll * pose.headWeight * 57.3;
+                if (Id === 'ParamEyeBallX')
+                    v += pose.gaze.yaw * 8;
+                if (Id === 'ParamEyeBallY')
+                    v -= pose.gaze.pitch * 8;
+                if (Id === 'ParamShoulderL' || Id === 'ParamShoulderR')
+                    v += pose.speechPulse * pose.bodyWeight * pose.speechWeight * .3;
+            }
+            this.pose[Id] = v;
+            if (Id === 'ParamEyeBallX' || Id === 'ParamEyeBallY') {
+                const j = Id === 'ParamEyeBallX' ? 0 : 1;
+                this.gaze[j] += (this.target[j] - this.gaze[j]) * (1 - Math.exp(-dt / .075));
+                v += (this.gaze[j] - v) * this.focus * .89;
+            }
+            set(Id, v);
+        }
+        if (this.t > .64)
+            this.from = null;
+    }
+}
+export class Live2DModelSystem {
+    constructor({ character = {} } = {}) {
+        this.character = character;
+        this.kind = 'live2d';
+        this.isModelLoaded = false;
+        this.isSpeaking = false;
+        this.useExternalLipSync = false;
+        this.externalLipSyncValue = 0;
+        this.currentSurfaceState = null;
+        this.expression = null;
+        this.expressionSequence = 0;
+        this.expressionCache = new Map();
+        this.debug = { frames: 0, mouth: 0, blinks: 0, expression: '', motion: 'Idle' };
+        this.disposed = false;
+    }
+    async init(containerId) {
+        this.container = document.getElementById(containerId);
+        if (!this.container)
+            throw new Error('Live2D canvas container missing');
+        this.vendor = await getVendor(this.character.live2dRuntime || {});
+        this.app = new this.vendor.Application();
+        await this.app.init({
+            width: Math.max(1, this.container.clientWidth), height: Math.max(1, this.container.clientHeight),
+            backgroundAlpha: 0, antialias: true, autoDensity: true,
+            resolution: Math.min(2, window.devicePixelRatio || 1), preference: 'webgl', preserveDrawingBuffer: true
+        });
+        this.app.ticker.maxFPS = 30;
+        this.container.appendChild(this.app.canvas);
+        this.resizeObserver = new ResizeObserver(() => this.layout());
+        this.resizeObserver.observe(this.container);
+        this.pointerMove = event => this.handleCursorPoint({ x: event.clientX, y: event.clientY });
+        this.pointerLeave = () => this.model?.internalModel?.focusController?.focus(0, 0);
+        this.container.addEventListener('pointermove', this.pointerMove);
+        this.container.addEventListener('pointerleave', this.pointerLeave);
+    }
+    async loadModel() {
+        const response = await fetch(this.character.modelUrl, { signal: AbortSignal.timeout(15000) });
+        if (!response.ok)
+            throw new Error(`Live2D model HTTP ${response.status}`);
+        this.definition = await response.json();
+        this.lipSyncSettings = normalizeLive2DLipSync(this.definition.AilisLipSync);
+        this.validateReferences(this.definition.FileReferences);
+        this.model = await this.vendor.Live2DModel.from(this.character.modelUrl, {
+            autoUpdate: false, autoHitTest: false, autoFocus: false,
+            eyeBlink: false, textureOptions: { lod: 'full' }
+        });
+        if (this.disposed) {
+            this.model.destroy();
+            return;
+        }
+        this.app.stage.addChild(this.model);
+        const internal = this.model.internalModel;
+        this.intrinsic = { width: internal.originalWidth || this.model.width, height: internal.originalHeight || this.model.height };
+        // The pinned engine calls save -> Cubism update -> load each frame.
+        // Overlay AFTER saving, so neither expression nor audio accumulates in
+        // the next frame's baseline. Restoring before drawing would erase it.
+        this.core = internal.coreModel;
+        this.originalSave = this.core.saveParameters;
+        this.core.saveParameters = (...args) => {
+            this.originalSave.apply(this.core, args);
+            this.writeFrame(performance.now());
+        };
+        this.parameterIds = Array.from(this.core._model.parameters.ids);
+        this.parameters = new Map(this.parameterIds.map((id, i) => [id, i]));
+        if (this.definition.AilisPerformance === 'silver-maid-05') {
+            this.performanceRig = await MaidPerformance.create(this.character.modelUrl, this.definition.FileReferences.Motions, this.parameters);
+            if (this.disposed)
+                return;
+            this.connectCharacterRuntime();
+        }
+        this.nextBlinkAt = performance.now() + 2500;
+        this.layout();
+        // Drive update with THIS app's bounded ticker, not an unbounded shared
+        // ticker; audio writes always happen before this frame is rendered.
+        this.updateModel = ticker => this.model.update(ticker.deltaMS);
+        this.app.ticker.add(this.updateModel);
+        this.isModelLoaded = true;
+        await this.playResolvedAction('Idle');
+        console.info('[live2d] character ready: local Cubism model, 30 FPS target, existing TTS adapter');
+    }
+    connectCharacterRuntime() {
+        const rig = this.performanceRig;
+        this.characterRuntime = new CharacterRuntime({ driver: {
+                getMotionCatalog: () => maidCatalog,
+                getAvailableMotions: () => [...rig.clips.keys()],
+                getCurrentMotion: () => rig.name === 'Idle' ? 'idle' : rig.name,
+                setSurfaceState: surface => { this.currentSurfaceState = surface; },
+                applyExpressionMix: (mix, { durationHint }) => {
+                    const name = this.currentSurfaceState.emotion;
+                    const pending = this.setExpression(name, faceDuration[durationHint], mix);
+                    this.facePending = pending;
+                    void pending.catch(error => console.warn('[live2d] expression:', error.message))
+                        .finally(() => { if (this.facePending === pending)
+                        this.facePending = null; });
+                },
+                playMotion: (motion, options) => {
+                    if (motion === 'idle' && rig.name === 'Idle')
+                        return true;
+                    return rig.play(motion.id || motion, options?.owner);
+                }
+            } });
+        this.currentSurfaceState = this.characterRuntime.currentSurface;
+    }
+    validateReferences(refs) {
+        if (!refs?.Moc)
+            throw new Error('Invalid model3.json');
+        const paths = [refs.Moc, refs.Physics, refs.Pose, refs.DisplayInfo, ...(refs.Textures || []),
+            ...(refs.Expressions || []).map(e => e.File),
+            ...Object.values(refs.Motions || {}).flat().flatMap(m => [m.File, m.Sound])].filter(Boolean);
+        for (const p of paths) {
+            if (typeof p !== 'string' || p.includes('\\') || p.includes('%') || p.split('/').includes('..') || p.startsWith('/') || /^[a-z]+:/i.test(p)) {
+                throw new Error('Live2D assets must use relative paths inside the local character pack');
+            }
+        }
+    }
+    layout() {
+        if (!this.model || !this.intrinsic)
+            return;
+        const width = Math.max(1, this.container.clientWidth), height = Math.max(1, this.container.clientHeight);
+        this.app.renderer.resize(width, height);
+        const scale = Math.min(width / this.intrinsic.width, height / this.intrinsic.height) * 0.94;
+        this.model.anchor.set(0.5, 0.5);
+        this.model.scale.set(scale);
+        this.model.position.set(width / 2, height / 2);
+    }
+    writeFrame(now) {
+        const params = this.core._model.parameters;
+        const values = params.values;
+        const set = (id, value) => {
+            const i = this.parameters.get(id);
+            if (i !== undefined)
+                values[i] = Math.max(params.minimumValues[i], Math.min(params.maximumValues[i], value));
+        };
+        if (this.performanceRig) {
+            const rig = this.performanceRig;
+            rig.scheduledPose = null;
+            this.characterRuntime.beginFrame();
+            this.characterRuntime.update(finiteRange((now - rig.last) / 1000, 0, 0, .1), {
+                currentMotion: rig.name === 'Idle' ? 'idle' : rig.name,
+                isSpeaking: this.isSpeaking, lipSyncValue: this.externalLipSyncValue,
+                poseSink: pose => { rig.scheduledPose = pose; }
+            });
+            this.performanceRig.step(now, set, this.isSpeaking);
+            if (rig.owner === 'idle' && !this.isSpeaking && !this.expression &&
+                !this.facePending && this.replyActive)
+                this.restSurface();
+            this.debug.motion = this.performanceRig.name;
+        }
+        const expression = this.expression;
+        if (expression && now < expression.until) {
+            for (const [id, transform] of sampleLive2DExpression(expression, now)) {
+                const i = this.parameters.get(id);
+                if (i !== undefined)
+                    set(id, values[i] * transform.scale + transform.offset);
+            }
+        }
+        else if (expression) {
+            this.expression = null;
+            this.debug.expression = '';
+        }
+        const elapsed = now - this.nextBlinkAt;
+        if (!this.performanceRig && elapsed >= 0) {
+            if (elapsed < 230) {
+                const openness = elapsed < 90 ? 1 - elapsed / 90 : Math.max(0, (elapsed - 110) / 120);
+                for (const id of ['ParamEyeLOpen', 'ParamEyeROpen']) {
+                    const i = this.parameters.get(id);
+                    if (i !== undefined)
+                        set(id, values[i] * openness);
+                }
+            }
+            else {
+                this.nextBlinkAt = now + 2500 + Math.random() * 2000;
+                this.debug.blinks++;
+            }
+        }
+        // Without audio evidence keep the mouth closed; never invent rapid beats.
+        const mouth = this.isSpeaking && this.useExternalLipSync ? this.externalLipSyncValue : 0;
+        // Real speech owns the mouth. At rest the author's idle/motion owns it.
+        if (this.isSpeaking || this.resetMouth)
+            set('ParamMouthOpenY', mouth);
+        this.resetMouth = false;
+        this.debug.mouth = mouth;
+        this.debug.frames++;
+    }
+    async readExpression(name) {
+        const entry = this.definition?.FileReferences?.Expressions?.find(e => e.Name === name);
+        if (!entry)
+            return false;
+        if (!this.expressionCache.has(name)) {
+            const response = await fetch(new URL(entry.File, this.character.modelUrl), { signal: AbortSignal.timeout(10000) });
+            if (!response.ok)
+                throw new Error(`Live2D expression HTTP ${response.status}`);
+            const data = await response.json();
+            if (!Array.isArray(data.Parameters) || data.Parameters.length > 512)
+                throw new Error('Invalid Live2D expression');
+            if (data.Parameters.some(p => typeof p.Id !== 'string' || !Number.isFinite(p.Value)
+                || (p.Blend !== undefined && !['Add', 'Multiply', 'Overwrite'].includes(p.Blend))))
+                throw new Error('Invalid Live2D expression parameter');
+            this.expressionCache.set(name, { parameters: data.Parameters,
+                fadeIn: fadeSeconds(data.FadeInTime), fadeOut: fadeSeconds(data.FadeOutTime) });
+        }
+        return this.expressionCache.get(name);
+    }
+    async setExpression(name, durationMs = 5000, mix = null) {
+        const sequence = ++this.expressionSequence;
+        if (!name || name === 'neutral' || name === 'relaxed') {
+            this.releaseExpression();
+            return true;
+        }
+        const primary = await this.readExpression(name);
+        if (sequence !== this.expressionSequence || this.disposed)
+            return false;
+        if (!primary) {
+            this.releaseExpression();
+            return false;
+        }
+        let parameters = primary.parameters;
+        if (mix) {
+            // Keep the authored face, then blend the runtime's secondary shapes.
+            const strength = clamp(.48 + .5 * this.currentSurfaceState.intensity + .32 * (mix[name] || 0));
+            const layers = await Promise.all(Object.entries(mix)
+                .filter(([key]) => key !== name && key !== 'relaxed')
+                .map(async ([key, weight]) => {
+                const w = clamp(weight);
+                if (key === 'blink' || key === 'blinkRight') {
+                    return (key === 'blink' ? ['L', 'R'] : ['R']).map(side => ({ Id: 'ParamEye' + side + 'Open', Blend: 'Multiply', Value: 1 - w }));
+                }
+                const secondary = await this.readExpression(key);
+                return secondary ? weightedFace(secondary.parameters, w) : [];
+            }));
+            if (sequence !== this.expressionSequence || this.disposed)
+                return false;
+            parameters = [...weightedFace(primary.parameters, strength), ...layers.flat()];
+        }
+        const start = performance.now();
+        this.expression = { ...primary, parameters,
+            from: sampleLive2DExpression(this.expression, start), previousFadeOut: this.expression?.releaseSeconds ?? this.expression?.fadeOut ?? 1,
+            start, until: start + finiteRange(durationMs, 5000, 200, 10000) };
+        this.debug.expression = name;
+        return true;
+    }
+    releaseExpression(now = performance.now()) {
+        if (this.expression?.releasing)
+            return;
+        // Snapshot transforms, not pixels or a recursively growing motion stack.
+        const from = sampleLive2DExpression(this.expression, now);
+        const fadeOut = this.expression?.fadeOut ?? 1;
+        this.expression = from.size && fadeOut > 0 ? { parameters: [], from, start: now, releasing: true, releaseSeconds: fadeOut,
+            until: now + fadeOut * 1000, fadeIn: 0, fadeOut: 0, previousFadeOut: fadeOut } : null;
+        this.debug.expression = '';
+    }
+    applyPersonaSurfacePayload(payload, context = {}) {
+        if (this.characterRuntime) {
+            const input = payload.personaSurface || payload.persona_surface || payload.persona_output ||
+                payload.personaOutput || payload.surface || payload;
+            const action = payload.action || input.action;
+            const gesture = input.gestureIntent || input.gesture_intent || payload.gestureIntent || payload.gesture_intent;
+            // A new reply must not inherit an old action or derive one from Markdown.
+            const surface = { ...input, text: '', displayText: '', action,
+                expression: input.expression || payload.expression,
+                gestureIntent: gesture || (action ? undefined : 'none'),
+                taskState: input.taskState || input.task_state || 'speaking' };
+            this.replyActive = true;
+            const allow = Boolean(context.allowExpressiveMotion && (action || (gesture && gesture !== 'none')));
+            const result = this.characterRuntime.applyPayload({ surface }, {
+                ...context, replaceSurface: true, allowExpressiveMotion: allow,
+                allowLegacyActionMotion: allow && Boolean(action), motionOwner: 'cue'
+            });
+            if (!result.playedMotion && this.performanceRig.owner === 'activity')
+                this.performanceRig.play('Idle');
+            return result.surface;
+        }
+        const surface = createPersonaSurfaceFromPayload(payload, context);
+        this.currentSurfaceState = surface;
+        // New packs use semantic names; keep the original whale pack's names
+        // working as well. Never leave the previous face for an unsupported one.
+        const names = this.definition?.FileReferences?.Expressions || [];
+        const expression = [surface.emotion, WHALE_EMOTIONS[surface.emotion]]
+            .find(name => name && names.some(entry => entry.Name === name)) || '';
+        void this.setExpression(expression).catch(error => console.warn('[live2d] expression:', error.message));
+        // No keyword inference and no pretending a missing dance clip exists.
+        const explicitSurface = payload.personaSurface || payload.persona_surface || payload.persona_output || payload.personaOutput || payload.surface;
+        const action = payload.action || explicitSurface?.action || explicitSurface?.gestureIntent ||
+            explicitSurface?.gesture_intent || payload.gestureIntent || payload.gesture_intent;
+        if (context?.allowExpressiveMotion && action)
+            void this.playResolvedAction(action)
+                .catch(error => console.warn('[live2d] motion:', error.message));
+        return surface;
+    }
+    restSurface() {
+        this.replyActive = false;
+        this.characterRuntime.setSurfaceState({ taskState: 'idle', emotion: 'relaxed', gestureIntent: 'none',
+            source: 'live2d-idle' }, { replace: true });
+    }
+    setAvatarActivity(state) {
+        if (this.isSpeaking || !this.characterRuntime)
+            return;
+        if (state === 'idle') {
+            if (!this.replyActive) {
+                ++this.expressionSequence;
+                this.releaseExpression();
+                this.restSurface();
+                if (this.performanceRig.owner === 'activity')
+                    this.performanceRig.play('Idle');
+            }
+            return;
+        }
+        if (state !== 'listening' && state !== 'thinking')
+            return;
+        this.replyActive = false;
+        this.characterRuntime.applyPayload({ surface: { taskState: state, gestureIntent: state,
+                emotion: state === 'thinking' ? 'thinking' : 'relaxed', source: 'live2d-input' } }, { replaceSurface: true, allowExpressiveMotion: true, motionOwner: 'activity' });
+    }
+    async playResolvedAction(name) {
+        if (this.performanceRig)
+            return this.performanceRig.play(name);
+        const motions = this.definition?.FileReferences?.Motions || {};
+        const group = name === 'idle' ? 'Idle' : name === 'wave' && !motions.wave && motions.greeting ? 'greeting' : name;
+        if (!this.definition?.FileReferences?.Motions?.[group]?.length || !this.model)
+            return false;
+        const result = await this.model.motion(group, 0, group === 'Idle' ? this.vendor.MotionPriority.IDLE : this.vendor.MotionPriority.FORCE, { loop: group === 'Idle' });
+        this.debug.motion = group;
+        return result !== false;
+    }
+    handleCursorPoint(point) {
+        if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y))
+            return;
+        const bounds = this.getAvatarHitTestBounds();
+        if (!bounds)
+            return;
+        // Same normalized, distance-preserving focus as the upstream project.
+        const x = Math.max(-1, Math.min(1, (point.x - bounds.centerX) / (bounds.width / 2)));
+        const y = Math.max(-1, Math.min(1, (point.y - bounds.centerY) / (bounds.height / 2)));
+        if (this.performanceRig) {
+            this.performanceRig.target = [x, Math.max(-.73, Math.min(.73, -y - .72))];
+            this.performanceRig.attention = 1.55;
+            return;
+        }
+        this.model.internalModel.focusController?.focus(x, -y);
+    }
+    getAvatarHitTestBounds() {
+        if (!this.model)
+            return null;
+        const b = this.model.getBounds();
+        const rect = this.container.getBoundingClientRect();
+        const left = rect.left + b.x, top = rect.top + b.y;
+        return { left, top, right: left + b.width, bottom: top + b.height, width: b.width, height: b.height,
+            centerX: left + b.width / 2, centerY: top + b.height / 2, source: 'live2d' };
+    }
+    beginSpeechMotion() {
+        if (!this.characterRuntime)
+            return;
+        if (!this.replyActive)
+            this.characterRuntime.setSurfaceState({ taskState: 'speaking', emotion: 'relaxed',
+                gestureIntent: 'none', source: 'live2d-audio' }, { replace: true });
+        if (['idle', 'activity'].includes(this.performanceRig.owner))
+            this.performanceRig.play('Speak', 'speech');
+    }
+    startAudioDrivenSpeech() {
+        this.isSpeaking = true;
+        this.useExternalLipSync = true;
+        this.externalLipSyncValue = 0;
+        this.beginSpeechMotion();
+    }
+    updateAudioLipSync(rms, deltaSeconds) {
+        this.setLipSyncValue(stepLive2DMouth(this.externalLipSyncValue, rms, deltaSeconds, this.lipSyncSettings));
+    }
+    startFallbackSpeech() { this.isSpeaking = true; this.useExternalLipSync = false; this.beginSpeechMotion(); }
+    setLipSyncValue(value) {
+        this.isSpeaking = true;
+        this.useExternalLipSync = true;
+        this.externalLipSyncValue = clamp(value);
+        if (this.characterRuntime)
+            publishCompanionMouth(this.externalLipSyncValue);
+    }
+    stopSpeaking() {
+        if (this.isSpeaking && this.characterRuntime) {
+            publishCompanionMouth(0);
+            this.performanceRig.closeMouth();
+            if (this.performanceRig.owner === 'speech')
+                this.performanceRig.play('Idle');
+            if (!this.replyActive)
+                this.restSurface();
+        }
+        this.isSpeaking = false;
+        this.externalLipSyncValue = 0;
+        this.resetMouth = true;
+    }
+    finishAvatarSpeech(interrupted = false) {
+        this.stopSpeaking();
+        // A failed audio attempt can end before text-only delivery begins. Let
+        // the timed face finish unless the turn was actually cancelled.
+        if (this.performanceRig && !interrupted)
+            return;
+        if (this.characterRuntime && interrupted) {
+            this.restSurface();
+            if (this.performanceRig.owner !== 'idle')
+                this.performanceRig.play('Idle');
+        }
+        ++this.expressionSequence;
+        this.releaseExpression();
+    }
+    applyPreferences() { this.layout(); }
+    applyRenderProfile() { return { renderer: 'live2d', supported: false }; }
+    dispose() {
+        this.disposed = true;
+        this.isModelLoaded = false;
+        ++this.expressionSequence;
+        this.characterRuntime = null;
+        this.performanceRig = null;
+        this.resizeObserver?.disconnect();
+        this.container?.removeEventListener('pointermove', this.pointerMove);
+        this.container?.removeEventListener('pointerleave', this.pointerLeave);
+        if (this.core && this.originalSave)
+            this.core.saveParameters = this.originalSave;
+        if (this.updateModel)
+            this.app?.ticker?.remove(this.updateModel);
+        if (this.app?.renderer)
+            this.app.destroy({ removeView: true }, { children: true, texture: true, textureSource: true, baseTexture: true });
+        this.model = null;
+        this.app = null;
+    }
+}

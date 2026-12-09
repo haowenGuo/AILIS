@@ -1,13 +1,13 @@
 {
   "name": "ailis",
   "version": "1.6.0",
-  "description": "AILIS desktop embodied-agent companion with VRM avatar, realtime voice, memory, and native AILIS agent runtime.",
+  "description": "AILIS desktop companion with the bundled R12 Live2D character, voice and hierarchical memory.",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite --configLoader native --host 0.0.0.0 --port 5173",
     "build": "pnpm assets:web-vrm && vite build --configLoader native --base ./ && node scripts/copy-static-assets.mjs",
-    "build:desktop": "pnpm assets:web-vrm && vite build --configLoader native --mode desktop --base ./ && node scripts/copy-static-assets.mjs",
+    "build:desktop": "vite build --configLoader native --mode desktop --base ./ && node scripts/stage-r12.mjs",
     "build:demo": "pnpm assets:web-vrm && vite build --configLoader native --mode demo --base ./ && node scripts/copy-static-assets.mjs",
     "audit:production": "node scripts/production-closure.cjs --output tmp/production-audit/desktop.json --markdown docs/generated/desktop-runtime.md",
     "audit:knip": "knip --production --config knip.config.mjs",

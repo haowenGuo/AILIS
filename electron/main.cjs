@@ -65,7 +65,7 @@ const {
     describeOllamaLocalModelPath,
     normalizeOllamaTarget
 } = require('./ollama-local-runtime.cjs');
-const { AssetPackRuntime } = require('./asset-pack-runtime.cjs');
+
 const {
     BACKEND_MODE_OPTIONS,
     DEFAULT_AUTO_CHAT_ENABLED,
@@ -230,7 +230,7 @@ const PET_DIALOGUE_MAX_EXTRA_TOP = 360;
 const PET_DIALOGUE_MAX_EXTRA_WIDTH = 520;
 const COSYVOICE3_WARMUP_DELAY_MS = 6500;
 const LOCAL_RESOURCE_PROTOCOL = 'ailis-resource';
-const ASSET_PACK_PROTOCOL = 'ailis-asset';
+
 const SPEECH_MODEL_PROTOCOL = 'ailis-model';
 const SPEECH_MODEL_CACHE_DIRNAME = 'speech-models';
 const VISION_CACHE_DIRNAME = 'vision-snapshots';
@@ -380,7 +380,7 @@ let desktopASRManager = null;
 let voiceRuntimeBootstrap = null;
 let vllmLocalDeployer = null;
 let ollamaLocalRuntime = null;
-let assetPackRuntime = null;
+
 let runtimeAssetManager = null;
 let assistantGateway = null;
 let agentRuntimeSupervisor = null;
@@ -422,16 +422,7 @@ if (typeof protocol?.registerSchemesAsPrivileged === 'function') {
             }
         },
         {
-            scheme: ASSET_PACK_PROTOCOL,
-            privileges: {
-                standard: true,
-                secure: true,
-                supportFetchAPI: true,
-                corsEnabled: true,
-                stream: true
-            }
-        },
-        {
+
             scheme: SPEECH_MODEL_PROTOCOL,
             privileges: {
                 standard: true,
@@ -1030,16 +1021,6 @@ function getOllamaRuntimeBusyResult(settings = {}) {
     };
 }
 
-function getAssetPackRuntime() {
-    if (!assetPackRuntime) {
-        assetPackRuntime = new AssetPackRuntime({
-            projectRoot: getProjectRoot(),
-            userDataPath: app.getPath('userData'),
-            appVersion: app.getVersion()
-        });
-    }
-    return assetPackRuntime;
-}
 
 function getRuntimeAssetManager() {
     if (!runtimeAssetManager) {
@@ -1795,18 +1776,6 @@ async function handleLocalResourceProtocol(request) {
     }
 }
 
-async function handleAssetPackProtocol(request) {
-    try {
-        return createFileResponse(getAssetPackRuntime().resolveAssetPathFromUrl(request.url));
-    } catch (error) {
-        return new Response(String(error.message || error), {
-            status: 404,
-            headers: {
-                'content-type': 'text/plain; charset=utf-8'
-            }
-        });
-    }
-}
 
 async function findBundledSpeechModelFile(asset) {
     for (const rootDir of getBundledSpeechModelRoots()) {
@@ -3386,7 +3355,7 @@ function getRendererPreferences() {
         voiceRuntimeRoot: normalizeVoiceRuntimeRoot(desktopState?.preferences?.voiceRuntimeRoot),
         voiceRuntimeResolvedRoot: getPersistedVoiceRuntimeRoot(),
         voiceRuntimeDefaultRoot: getDefaultVoiceRuntimeRoot(),
-        characterAssets: getAssetPackRuntime().getSnapshot(),
+        characterAssets: { effective: { id: 'ailis.silver-maid.companion-r12', renderer: 'live2d', displayName: 'AILIS R12' } },
         ...getRendererLlmPreferences(),
         ...getRendererVisionLlmPreferences(),
         ...getRendererOllamaTargetPreferences(),
@@ -5274,47 +5243,6 @@ async function chooseChatFiles(sourceWindow = null) {
     return describeChatFilePaths(result.filePaths);
 }
 
-async function installAssetPackFromFolder(sourceWindow = null) {
-    const result = await dialog.showOpenDialog(sourceWindow || controlWindow || BrowserWindow.getFocusedWindow() || petWindow, {
-        title: '选择包含 manifest.json 的人物包或皮肤包目录',
-        properties: ['openDirectory']
-    });
-    if (result.canceled || !result.filePaths?.[0]) {
-        return {
-            ok: false,
-            canceled: true,
-            snapshot: getAssetPackRuntime().getSnapshot()
-        };
-    }
-    const installResult = await getAssetPackRuntime().installFromPath(result.filePaths[0]);
-    broadcastPreferencesUpdated();
-    return installResult;
-}
-
-async function installBundledSampleAssetPack() {
-    const sampleDir = path.join(getProjectRoot(), 'sample-asset-packs', 'ailis-cinematic-skin');
-    const installResult = await getAssetPackRuntime().installFromPath(sampleDir);
-    broadcastPreferencesUpdated();
-    return installResult;
-}
-
-async function activateAssetPack(payload = {}) {
-    const result = await getAssetPackRuntime().activate(payload.id || payload.packId);
-    broadcastPreferencesUpdated();
-    return result;
-}
-
-async function resetActiveAssetPack(payload = {}) {
-    const result = await getAssetPackRuntime().resetActive(payload || {});
-    broadcastPreferencesUpdated();
-    return result;
-}
-
-async function uninstallAssetPack(payload = {}) {
-    const result = await getAssetPackRuntime().uninstall(payload.id || payload.packId);
-    broadcastPreferencesUpdated();
-    return result;
-}
 
 function registerIpc() {
     ipcMain.on('ailis:get-preferences-sync', (event) => {
@@ -5346,14 +5274,7 @@ function registerIpc() {
     ipcMain.handle('ailis:chat-files-describe', async (_event, payload = {}) =>
         describeChatFilePaths(payload?.paths || payload?.filePaths || [])
     );
-    ipcMain.handle('ailis:asset-packs-list', () => getAssetPackRuntime().getSnapshot());
-    ipcMain.handle('ailis:asset-packs-install-folder', (event) =>
-        installAssetPackFromFolder(BrowserWindow.fromWebContents(event.sender))
-    );
-    ipcMain.handle('ailis:asset-packs-install-sample', () => installBundledSampleAssetPack());
-    ipcMain.handle('ailis:asset-packs-activate', async (_event, payload = {}) => activateAssetPack(payload));
-    ipcMain.handle('ailis:asset-packs-reset-active', async (_event, payload = {}) => resetActiveAssetPack(payload));
-    ipcMain.handle('ailis:asset-packs-uninstall', async (_event, payload = {}) => uninstallAssetPack(payload));
+
     ipcMain.handle('ailis:toggle-chat-window', () => toggleChatWindow());
     ipcMain.handle('ailis:show-chat-window', () => {
         showChatWindow();
@@ -6009,7 +5930,7 @@ app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
     registerMediaPermissionHandlers();
     protocol.handle(LOCAL_RESOURCE_PROTOCOL, handleLocalResourceProtocol);
-    protocol.handle(ASSET_PACK_PROTOCOL, handleAssetPackProtocol);
+
     protocol.handle(SPEECH_MODEL_PROTOCOL, handleSpeechModelProtocol);
     registerIpc();
     void ensureAILISGatewayStarted('app_ready').catch((error) => {

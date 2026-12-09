@@ -73,7 +73,7 @@ async function build() {
     await fs.writeFile(path.join(release,`AILIS-Release-${version}-${key}.json`),JSON.stringify({
         ...identity,buildOS:os.release(),builtAt:new Date().toISOString(),artifacts:files,
         signing:process.platform==='darwin'?'ad-hoc; not Developer ID signed or notarized':'not publisher signed',
-        included:['application','private Python 3.12.10','CPU inference dependencies','complete Whisper Small model'],
+        included:['application','bundled R12 Live2D character and licensed runtime','private Python 3.12.10','CPU inference dependencies','complete Whisper Small model'],
         excluded:['CUDA','CosyVoice','local TTS model','user configuration','API keys']},null,2));
 }
 async function verify({unpacked=false}={}) {

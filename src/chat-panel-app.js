@@ -15,7 +15,7 @@ import {
 import { applyI18n, setUiLanguage, t } from './i18n.js';
 import { installChatSearch } from './chat-search.js';
 import { installChatAppearance } from './chat-appearance.js';
-import { installChatCompanion } from './chat-companion-scene.js';
+import { installChatCompanion } from './r12-chat-companion.js';
 import { TaskInteractionView } from './task-interaction-view.js';
 
 function getMessageClassName(role) {

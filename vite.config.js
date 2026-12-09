@@ -27,6 +27,12 @@ const buildRevision = (() => {
 
 export default defineConfig(({ mode }) => ({
     base: './',
+    plugins: mode === 'desktop' ? [] : [{
+        name: 'preserve-existing-web-pet',
+        transformIndexHtml: { order: 'pre', handler(html, ctx) {
+            return ctx.filename.endsWith('pet.html') ? html.replace('./src/desktop-pet-app.js', './src/pet-app.js') : html;
+        } }
+    }],
     define: {
         __AILIS_BUILD_REVISION__: JSON.stringify(buildRevision)
     },

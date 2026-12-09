@@ -2407,162 +2407,6 @@ function fillRenderProfileOptions(profileOptions = []) {
     });
 }
 
-function getCharacterPackTypeLabel(type = '') {
-    if (type === 'character_pack') {
-        return '人物包';
-    }
-    if (type === 'skin_pack') {
-        return '皮肤包';
-    }
-    if (type === 'character_skin_composite') {
-        return '人物 + 皮肤';
-    }
-    if (type === 'builtin') {
-        return '默认人物';
-    }
-    return type || '未知';
-}
-
-function renderCharacterAssets(characterAssets = {}) {
-    const snapshot = characterAssets || {};
-    const active = snapshot.active || {};
-    const effective = snapshot.effective || {};
-    const packs = Array.isArray(snapshot.packs) ? snapshot.packs : [];
-    document.getElementById('character-default-preview').hidden = effective.source === 'asset_pack';
-    if (elements.characterActiveType) {
-        elements.characterActiveType.textContent = getCharacterPackTypeLabel(effective.type);
-    }
-    if (elements.characterActiveSummary) {
-        const summaryParts = [
-            effective.displayName || 'AILIS 默认人物',
-            effective.renderProfileId ? `渲染：${renderProfileLabels[effective.renderProfileId] || effective.renderProfileId}` : '',
-            effective.modelUrl ? '包含独立 VRM，启用后会重载桌宠窗口' : '使用默认 VRM',
-            effective.source === 'asset_pack' ? '来源：本地人物资产包' : '来源：内置默认资产'
-        ].filter(Boolean);
-        elements.characterActiveSummary.textContent = summaryParts.join(' | ');
-    }
-    if (elements.characterPackRoot) {
-        elements.characterPackRoot.textContent = snapshot.installedDir
-            ? `本地安装目录：${snapshot.installedDir}`
-            : '本地安装目录尚未初始化。';
-    }
-    if (!elements.characterPackList) {
-        return;
-    }
-    clearElement(elements.characterPackList);
-    if (!packs.length) {
-        const empty = document.createElement('div');
-        empty.className = 'field-help';
-        empty.textContent = t('还没有安装本地人物包。');
-        elements.characterPackList.appendChild(empty);
-        return;
-    }
-    packs.forEach((pack) => {
-        const isActive = pack.id === active.characterPackId || pack.id === active.skinPackId;
-        const card = document.createElement('div');
-        card.className = `asset-pack-card${isActive ? ' is-active' : ''}`;
-
-        const title = document.createElement('div');
-        title.className = 'asset-pack-title';
-        const name = document.createElement('span');
-        name.textContent = pack.displayName || pack.id;
-        const badge = document.createElement('span');
-        badge.className = 'field-value';
-        badge.textContent = isActive ? '启用中' : getCharacterPackTypeLabel(pack.type);
-        title.append(name, badge);
-
-        const meta = document.createElement('div');
-        meta.className = 'asset-pack-meta';
-        const metaParts = [
-            `${getCharacterPackTypeLabel(pack.type)} · ${pack.version || '0.0.0'} · ${pack.publisher || 'Local'}`,
-            pack.description || '',
-            pack.assets?.vrm ? '包含 VRM 模型，启用会重载桌宠窗口。' : '不替换 VRM，仅覆盖人物外观/风格元数据。',
-            pack.renderProfileId ? `渲染风格：${renderProfileLabels[pack.renderProfileId] || pack.renderProfileId}` : ''
-        ].filter(Boolean);
-        meta.textContent = metaParts.join(' ');
-
-        const actions = document.createElement('div');
-        actions.className = 'asset-pack-actions';
-        const activateButton = document.createElement('button');
-        activateButton.className = 'ghost-btn';
-        activateButton.type = 'button';
-        activateButton.textContent = isActive ? '重新应用' : '启用';
-        activateButton.addEventListener('click', () => {
-            void activateCharacterPack(pack.id);
-        });
-        actions.appendChild(activateButton);
-
-        const uninstallButton = document.createElement('button');
-        uninstallButton.className = 'danger-btn';
-        uninstallButton.type = 'button';
-        uninstallButton.textContent = '卸载';
-        uninstallButton.addEventListener('click', () => {
-            void uninstallCharacterPack(pack.id, pack.displayName || pack.id);
-        });
-        actions.appendChild(uninstallButton);
-
-        if (pack.error) {
-            const error = document.createElement('div');
-            error.className = 'field-help';
-            error.textContent = `读取失败：${pack.error}`;
-            card.append(title, meta, error, actions);
-        } else {
-            card.append(title, meta, actions);
-        }
-        elements.characterPackList.appendChild(card);
-    });
-}
-
-async function installCharacterPackFromFolder() {
-    if (!window.ailisDesktop?.assetPacks?.installFromFolder) {
-        setStatus('当前桌面宿主不支持人物包安装。');
-        return;
-    }
-    setStatus('请选择包含 manifest.json 的人物包目录。');
-    const result = await window.ailisDesktop.assetPacks.installFromFolder();
-    if (result?.canceled) {
-        setStatus('已取消安装人物包。');
-        return;
-    }
-    renderCharacterAssets(result?.snapshot);
-    setStatus(`已安装人物资产：${result?.installed?.displayName || result?.installed?.id || '本地包'}`);
-}
-
-async function activateCharacterPack(packId) {
-    if (!packId || !window.ailisDesktop?.assetPacks?.activate) {
-        return;
-    }
-    setStatus('正在启用人物资产...');
-    const result = await window.ailisDesktop.assetPacks.activate({ id: packId });
-    renderCharacterAssets(result?.snapshot);
-    const requiresReload = Boolean(result?.snapshot?.effective?.requiresReloadForModel);
-    setStatus(requiresReload
-        ? '人物资产已启用。包含独立 VRM，桌宠窗口会自动重载。'
-        : '人物资产已启用，渲染风格会同步到桌宠窗口。');
-}
-
-async function resetActiveCharacterPack() {
-    if (!window.ailisDesktop?.assetPacks?.resetActive) {
-        return;
-    }
-    setStatus('正在恢复默认人物...');
-    const result = await window.ailisDesktop.assetPacks.resetActive({});
-    renderCharacterAssets(result?.snapshot);
-    setStatus('已恢复默认 AILIS 人物。');
-}
-
-async function uninstallCharacterPack(packId, displayName = '') {
-    if (!packId || !window.ailisDesktop?.assetPacks?.uninstall) {
-        return;
-    }
-    const confirmed = window.confirm(`卸载人物资产“${displayName || packId}”？已安装文件会从本机移除。`);
-    if (!confirmed) {
-        return;
-    }
-    const result = await window.ailisDesktop.assetPacks.uninstall({ id: packId });
-    renderCharacterAssets(result?.snapshot);
-    setStatus(`已卸载人物资产：${displayName || packId}`);
-}
 
 function syncLlmKeyState() {
     renderLlmApiKeySelect();
@@ -7023,7 +6867,7 @@ async function initialize() {
                 void describeOllamaLocalModelPath(panelState.preferences.ollamaLocalModelPath);
             }, 180);
         }
-        renderCharacterAssets(panelState.preferences?.characterAssets || {});
+
         renderDeferredRuntimeStatusPlaceholders();
 
         elements.appVersion.textContent = `v${panelState.environment?.version || '1.0.0'}`;
@@ -7615,13 +7459,6 @@ elements.resetAILISStateDirBtn?.addEventListener('click', () => {
     syncSaveButton();
 });
 
-elements.characterInstallFolderBtn?.addEventListener('click', () => {
-    void installCharacterPackFromFolder();
-});
-
-elements.characterResetActiveBtn?.addEventListener('click', () => {
-    void resetActiveCharacterPack();
-});
 
 elements.saveBtn.addEventListener('click', () => {
     void savePreferences();
@@ -7726,7 +7563,7 @@ window.ailisDesktop?.onPreferencesUpdated?.(({ preferences = {} } = {}) => {
     }
 
     fillForm(preferences);
-    renderCharacterAssets(preferences.characterAssets || {});
+
     scheduleAgentRuntimeStatusRefresh();
     scheduleMemoryStatusRefresh();
     setStatus('已同步外部配置更新。');

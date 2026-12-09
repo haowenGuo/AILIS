@@ -1,0 +1,210 @@
+{
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "Ailis.moc3",
+    "Textures": [
+      "Ailis.2048/texture_00.png"
+    ],
+    "DisplayInfo": "Ailis.cdi3.json",
+    "Motions": {
+      "Idle": [
+        {
+          "File": "Idle.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Listen": [
+        {
+          "File": "Listen.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Think": [
+        {
+          "File": "Think.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Smile": [
+        {
+          "File": "Smile.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Welcome": [
+        {
+          "File": "Welcome.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Wink": [
+        {
+          "File": "Wink.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Present": [
+        {
+          "File": "Present.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Cheer": [
+        {
+          "File": "Cheer.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Surprise": [
+        {
+          "File": "Surprise.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Curious": [
+        {
+          "File": "Curious.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Agree": [
+        {
+          "File": "Agree.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Decline": [
+        {
+          "File": "Decline.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Sleepy": [
+        {
+          "File": "Sleepy.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Thanks": [
+        {
+          "File": "Thanks.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Speak": [
+        {
+          "File": "Speak.motion3.json",
+          "FadeInTime": 0.28,
+          "FadeOutTime": 0.32
+        }
+      ]
+    },
+    "Expressions": [
+      {
+        "Name": "happy",
+        "File": "happy.exp3.json"
+      },
+      {
+        "Name": "shy",
+        "File": "shy.exp3.json"
+      },
+      {
+        "Name": "sad",
+        "File": "sad.exp3.json"
+      },
+      {
+        "Name": "angry",
+        "File": "angry.exp3.json"
+      },
+      {
+        "Name": "surprised",
+        "File": "surprised.exp3.json"
+      },
+      {
+        "Name": "jealous",
+        "File": "jealous.exp3.json"
+      },
+      {
+        "Name": "bored",
+        "File": "bored.exp3.json"
+      },
+      {
+        "Name": "serious",
+        "File": "serious.exp3.json"
+      },
+      {
+        "Name": "suspicious",
+        "File": "suspicious.exp3.json"
+      },
+      {
+        "Name": "victory",
+        "File": "victory.exp3.json"
+      },
+      {
+        "Name": "sleep",
+        "File": "sleep.exp3.json"
+      },
+      {
+        "Name": "love",
+        "File": "love.exp3.json"
+      },
+      {
+        "Name": "anxious",
+        "File": "anxious.exp3.json"
+      },
+      {
+        "Name": "tired",
+        "File": "tired.exp3.json"
+      },
+      {
+        "Name": "thinking",
+        "File": "thinking.exp3.json"
+      },
+      {
+        "Name": "focused",
+        "File": "focused.exp3.json"
+      },
+      {
+        "Name": "comforting",
+        "File": "comforting.exp3.json"
+      }
+    ]
+  },
+  "Groups": [
+    {
+      "Target": "Parameter",
+      "Name": "LipSync",
+      "Ids": [
+        "ParamMouthOpenY"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "EyeBlink",
+      "Ids": [
+        "ParamEyeLOpen",
+        "ParamEyeROpen"
+      ]
+    }
+  ],
+  "AilisPerformance": "silver-maid-05",
+  "AilisLipSync": {
+    "gain": 6.4,
+    "noiseFloor": 0.006,
+    "smoothingSeconds": 0.042
+  }
+}
