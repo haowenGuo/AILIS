@@ -158,6 +158,9 @@ jobs:
           tests/tts-speech-text.test.mjs
           tests/ailis-memory-completion-status.test.mjs
           tests/ailis-production-closure.test.mjs
+          tests/periphery-packaging.test.mjs
+          tests/periphery-compiler.test.cjs
+          tests/periphery-seed.test.cjs
           tests/chat-appearance.test.mjs
       - name: Fresh-profile system-only-PATH source execution
         id: cold
@@ -190,7 +193,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ailis-v1.6.0-${{ matrix.target }}-${{ github.sha }}
+          name: ailis-v1.7.0-${{ matrix.target }}-${{ github.sha }}
           compression-level: 0
           retention-days: 7
           path: |

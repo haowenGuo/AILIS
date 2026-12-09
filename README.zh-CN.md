@@ -3,7 +3,7 @@
   <h1>AILIS</h1>
   <p><strong>能看、能听、能记住，也能真正把事情做完的开源桌面 AI 伙伴。</strong></p>
   <p>
-    <img alt="Version" src="https://img.shields.io/badge/version-1.4.9-2563eb?style=flat-square">
+    <img alt="候选版本" src="https://img.shields.io/badge/candidate-1.7.0-2563eb?style=flat-square">
     <img alt="Desktop" src="https://img.shields.io/badge/desktop-Electron-0f172a?style=flat-square">
     <img alt="License" src="https://img.shields.io/badge/license-MIT-059669?style=flat-square">
   </p>
@@ -33,7 +33,7 @@ AILIS 希望成为真正生活在桌面上的个人 AI。她有可见的 3D 角�
 
 <table>
   <tr>
-    <td width="33%" valign="top"><h3>有形象</h3>VRM 桌面角色、表情、动作、口型同步和对话气泡，让 AI 不再只是空白输入框。</td>
+    <td width="33%" valign="top"><h3>有形象</h3>随包的 R12 Live2D 桌面角色支持表情、动作、口型同步和对话气泡。</td>
     <td width="33%" valign="top"><h3>能交流</h3>支持语音输入与自然语音输出，也保留安静、快速的文字交互。</td>
     <td width="33%" valign="top"><h3>懂现场</h3>在获得许可后理解屏幕、窗口、区域截图和本地文件，不必让你反复解释上下文。</td>
   </tr>
@@ -102,7 +102,7 @@ Humanlike 检查点来自 30 天陪伴场景，不代表真实用户连续使用
 
 ## 现在可以做什么
 
-- [x] 在 Windows 桌面常驻运行 VRM 角色、聊天窗口与控制面板
+- [x] 在 Windows 桌面常驻运行 R12 Live2D 角色、聊天窗口与控制面板
 - [x] 使用文字、语音、表情和动作进行实时互动
 - [x] 在许可范围内读取屏幕、窗口、文件与代码上下文
 - [x] 调用搜索、网页、代码、文件、邮件和电脑操作工具
@@ -113,9 +113,9 @@ Humanlike 检查点来自 30 天陪伴场景，不代表真实用户连续使用
 
 ## 快速开始
 
-### v1.4.9 更新
+### v1.7.0 候选源码
 
-GPT-6 Luna 使用 272k 上下文窗口、244.8k 压缩点；未识别模型在无明确配置时使用 256k 兜底。提示词、工具和压缩算法保持不变。Windows、Linux 与两种 Mac 架构继续提供完整离线语音识别和唤醒词支持。[版本说明](docs/releases/v1.4.9.md)与 [v1.4.9 下载](https://github.com/haowenGuo/AILIS/releases/tag/v1.4.9)提供发布信息，v1.4.8 保留供回退。
+本版在 v1.6.0 R12 桌面端新增可编辑的 TypeScript 界面和后台服务模板。出厂模板不添加界面或演示程序，离线语音识别和唤醒词继续随包提供。打包范围与验收状态见[候选版本说明](docs/releases/v1.7.0.md)。
 
 ### 直接使用
 

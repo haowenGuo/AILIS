@@ -1,8 +1,8 @@
 # AILIS
 
-Dieses Handbuch beschreibt den aktuellen Quellcode mit dem vereinheitlichten Agent. [Version 1.4.2](https://github.com/haowenGuo/AILIS/releases/tag/v1.4.2) enthält neue Chat- und Einstellungsoberflächen sowie ASR-Korrekturen. Unity und große Sprach- oder Modelllaufzeiten sind nicht enthalten. Voraussetzungen stehen in den [Versionshinweisen](docs/releases/v1.4.2.md).
+Der [Release-Kandidat 1.7.0](docs/releases/v1.7.0.md) ergänzt editierbare TypeScript-Vorlagen für die Oberfläche und den Hintergrunddienst. Die lokale Spracherkennung mit Whisper Small bleibt enthalten.
 
-AILIS ist eine Desktop-Anwendung für Text- und Sprachdialoge, Aufgaben mit Werkzeugen, dauerhaften Kontext und einen VRM-Avatar.
+AILIS ist eine Desktop-Anwendung für Text- und Sprachdialoge, Aufgaben mit Werkzeugen, dauerhaften Kontext und den R12-Live2D-Avatar.
 
 ## Starten
 

@@ -5,7 +5,11 @@
     "desktop": {
       "entries": ["electron/main.cjs"],
       "pages": {"agentLab": "agent-lab.html", "control": "control.html", "pet": "pet.html", "chat": "chat.html", "quickControls": "quick-controls.html", "visionRegion": "vision-region.html"},
-      "tests": ["tests/ailis-unified-agent.test.mjs", "tests/ailis-code-mode-packaging.test.mjs", "tests/ailis-runtime.test.mjs", "tests/ailis-production-closure.test.mjs"]
+      "tests": ["tests/ailis-unified-agent.test.mjs", "tests/ailis-code-mode-packaging.test.mjs", "tests/ailis-runtime.test.mjs", "tests/ailis-production-closure.test.mjs", "tests/periphery-packaging.test.mjs"],
+      "periphery": {
+        "host": ["electron/periphery/host.cjs", "electron/periphery/runtime.cjs", "electron/periphery/compiler.cjs", "electron/periphery/service.html"],
+        "factory": ["main.ts", "context.ts", "service.ts", "README.md"]
+      }
     },
     "hosted": {"entries": ["scripts/start-ailis-hosted-runtime.cjs"], "pages": {}, "tests": ["tests/ailis-hosted-runtime.test.mjs"]},
     "website": {"entries": [], "pages": {"index": "index.html"}, "tests": []},
@@ -33,9 +37,10 @@
     {"from": "electron/openclaw-runtime.cjs", "expression": "import(pathToFileURL(runtimePath).href)", "reason": "optional OpenClaw gateway SDK, selected from installed runtime candidates; no hermeticity claim for this path"}
   ],
   "runtimeRequirements": [
+    "The editable periphery uses regular files in resources/periphery-factory and an unpacked Node worker with the production TypeScript compiler; it does not require Vite at runtime",
     "Electron and production npm dependencies, including the selected Stockfish engine binary",
     "Python dependencies for research, RAGFlow table import, ASR and TTS; the source subset does not install interpreters or model weights",
     "Configured provider, external MCP servers and optional OpenClaw SDK are runtime integrations, not first-party source files",
-    "Renderer VRM/motion/public assets are emitted by the existing asset build; not inferred from JS imports alone"
+    "The desktop build stages R12 model and runtime assets against runtime/r12-inventory.json; they are not inferred from JS imports alone"
   ]
 }

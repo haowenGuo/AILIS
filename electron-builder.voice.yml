@@ -13,6 +13,9 @@ electronLanguages:
   - ja
   - ko
 extraResources:
+  - from: outer/application
+    to: periphery-factory
+    filter: ["main.ts", "context.ts", "service.ts", "README.md"]
   - from: models/voice-runtime
     to: models/voice-runtime
     filter:
@@ -31,6 +34,10 @@ extraMetadata:
   main: electron/main.cjs
 asar: true
 asarUnpack:
+  - electron/periphery/service.html
+  - "**/node_modules/typescript/package.json"
+  - "**/node_modules/typescript/lib/typescript.js"
+  - "**/node_modules/typescript/lib/lib*.d.ts"
   - electron/**/*.cjs
   - electron/**/*.py
   - scripts/**/*.cjs

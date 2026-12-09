@@ -50,6 +50,10 @@ test('each retained file has an acyclic explanation ending at a product entry', 
 
 test('desktop excludes hosted, CLI evaluation, test and legacy demo; other profiles retain their own entry', () => {
     const shipped = desktopFiles();
+    const { host, factory } = readManifest().profiles.desktop.periphery;
+    assert.deepEqual(shipped.filter(file => file.startsWith('electron/periphery/')).sort(), [...host].sort());
+    for (const name of factory) assert.ok(report.files.includes('outer/application/' + name));
+    assert.ok(!shipped.some(file => file.startsWith('outer/')), 'factory is an extraResource only');
     for (const file of ['electron/ailis-hosted-runtime.cjs', 'electron/ailis-humanlike-eval.cjs',
         'electron/kokoro_tts_worker.py', 'src/browser-speech-recognition.js', 'Test/app.js', 'index.html'])
         assert.ok(!shipped.includes(file), file);

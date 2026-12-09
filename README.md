@@ -3,7 +3,7 @@
   <h1>AILIS</h1>
   <p><strong>An open-source desktop AI companion that can see, listen, remember, and get real work done.</strong></p>
   <p>
-    <img alt="Version" src="https://img.shields.io/badge/version-1.4.9-2563eb?style=flat-square">
+    <img alt="Source candidate" src="https://img.shields.io/badge/candidate-1.7.0-2563eb?style=flat-square">
     <img alt="Desktop" src="https://img.shields.io/badge/desktop-Electron-0f172a?style=flat-square">
     <img alt="License" src="https://img.shields.io/badge/license-MIT-059669?style=flat-square">
   </p>
@@ -33,7 +33,7 @@ Talk to AILIS naturally, like a companion. When there is work to do, she can und
 
 <table>
   <tr>
-    <td width="33%" valign="top"><h3>Visible</h3>A VRM desktop character with expressions, motions, lip sync, and dialogue bubbles. AI no longer has to feel like an empty text box.</td>
+    <td width="33%" valign="top"><h3>Visible</h3>The bundled R12 Live2D character uses expressions, motions, lip sync, and dialogue bubbles.</td>
     <td width="33%" valign="top"><h3>Conversational</h3>Voice input and natural speech output are available alongside quiet, fast text interaction.</td>
     <td width="33%" valign="top"><h3>Context-aware</h3>With permission, AILIS can understand screens, windows, captured regions, and local files without making you repeat the context.</td>
   </tr>
@@ -102,7 +102,7 @@ Humanlike checkpoints come from 30-day companion scenarios, not a 30-day real-us
 
 ## What Works Today
 
-- [x] A resident VRM character, chat window, and control panel on Windows
+- [x] A resident R12 Live2D character, chat window, and control panel on Windows
 - [x] Realtime interaction through text, voice, expressions, and motion
 - [x] Permission-aware screen, window, file, and code context
 - [x] Search, web, code, file, email, and computer-operation tools
@@ -113,9 +113,9 @@ Humanlike checkpoints come from 30-day companion scenarios, not a 30-day real-us
 
 ## Quick Start
 
-### v1.4.9 update
+### v1.7.0 source candidate
 
-GPT-6 Luna now uses a 272k context window with compaction at 244.8k; unrecognized models default to 256k unless a window is explicitly configured. Existing prompts, tools and compaction algorithms are unchanged. Windows, Linux and both Mac architectures retain bundled offline speech recognition and wake-word support. See the [release notes](docs/releases/v1.4.9.md) and [v1.4.9 downloads](https://github.com/haowenGuo/AILIS/releases/tag/v1.4.9). v1.4.8 remains available for rollback.
+The candidate adds editable TypeScript UI and service templates to the v1.6.0 R12 desktop. The templates start empty; offline speech recognition and wake-word support remain bundled. See the [candidate notes](docs/releases/v1.7.0.md) for package contents and verification status.
 
 ### Use AILIS
 

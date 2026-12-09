@@ -14,6 +14,9 @@ extraMetadata:
   main: electron/main.cjs
   ailisBundledAsr: true
 extraResources:
+  - from: outer/application
+    to: periphery-factory
+    filter: ["main.ts", "context.ts", "service.ts", "README.md"]
   - from: build-cache/ailis-wake-model
     to: ailis-wake-model
   - from: build-cache/ailis-asr-runtime
@@ -25,6 +28,10 @@ extraResources:
       - "!**/*.incomplete"
 asar: true
 asarUnpack:
+  - electron/periphery/service.html
+  - "**/node_modules/typescript/package.json"
+  - "**/node_modules/typescript/lib/typescript.js"
+  - "**/node_modules/typescript/lib/lib*.d.ts"
   - node_modules/sherpa-onnx*/**/*
   - node_modules/node-pty/**/*
   - dist/**/*

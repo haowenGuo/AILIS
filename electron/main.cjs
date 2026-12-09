@@ -20,6 +20,7 @@ const {
     protocol,
     session,
     screen,
+    WebContentsView,
     shell
 } = require('electron');
 const { DesktopASRManager } = require('./local-asr-manager.cjs');
@@ -248,6 +249,7 @@ const UI_LANGUAGE_LABELS = Object.freeze({
 });
 const MENU_I18N = Object.freeze({
     en: Object.freeze({
+        openPeriphery: 'Open editable periphery folder',
         showPet: 'Show Avatar',
         hidePet: 'Hide Avatar',
         controlPanel: 'Control Panel',
@@ -270,6 +272,7 @@ const MENU_I18N = Object.freeze({
         trayTooltip: 'AILIS Avatar'
     }),
     ja: Object.freeze({
+        openPeriphery: '編集可能な外部コードのフォルダーを開く',
         showPet: 'アバターを表示',
         hidePet: 'アバターを隠す',
         controlPanel: 'コントロールパネル',
@@ -292,6 +295,7 @@ const MENU_I18N = Object.freeze({
         trayTooltip: 'AILIS アバター'
     }),
     ko: Object.freeze({
+        openPeriphery: '편집 가능한 주변 코드 폴더 열기',
         showPet: '아바타 표시',
         hidePet: '아바타 숨기기',
         controlPanel: '제어판',
@@ -3597,6 +3601,7 @@ function openExternalLinks(window) {
     });
 }
 
+let editablePeriphery;
 function hookRendererDiagnostics(window, label) {
     const webContents = window?.webContents;
     if (!webContents || webContents.__ailisDiagnosticsHooked) {
@@ -3621,6 +3626,10 @@ function hookRendererDiagnostics(window, label) {
     });
     webContents.on('did-finish-load', () => {
         console.log(`[renderer:${label}] did-finish-load ${webContents.getURL()}`);
+        if (editablePeriphery && ['pet', 'chat', 'control'].includes(label)) {
+            const expected = buildRendererUrl(label + '.html');
+            editablePeriphery.attach(label, webContents, isDevMode() ? expected : pathToFileURL(expected).href);
+        }
     });
 }
 
@@ -4500,6 +4509,7 @@ function getCurrentUiLanguage() {
 function menuText(key) {
     const language = getCurrentUiLanguage();
     return MENU_I18N[language]?.[key] || {
+        openPeriphery: '打开可编辑外围目录',
         showPet: '显示桌宠',
         hidePet: '隐藏桌宠',
         controlPanel: '控制面板',
@@ -4980,7 +4990,10 @@ function refreshTrayMenu() {
                 }
             }
         },
-        ...buildControlMenuTemplate({ includeTaskbarToggle: true })
+        ...buildControlMenuTemplate({ includeTaskbarToggle: true }),
+        ...(editablePeriphery ? [{label: menuText('openPeriphery'), click: () => {
+            void shell.openPath(editablePeriphery.root).then(error => { if (error) console.warn('[periphery]', error); });
+        }}] : [])
     ]);
 
     tray.setContextMenu(menu);
@@ -5932,6 +5945,11 @@ app.whenReady().then(async () => {
     protocol.handle(LOCAL_RESOURCE_PROTOCOL, handleLocalResourceProtocol);
 
     protocol.handle(SPEECH_MODEL_PROTOCOL, handleSpeechModelProtocol);
+    try {
+        editablePeriphery = require('./periphery/host.cjs').startPeriphery(app, WebContentsView);
+    } catch (error) {
+        console.warn('[periphery] Not started:', error.message);
+    }
     registerIpc();
     void ensureAILISGatewayStarted('app_ready').catch((error) => {
         console.warn('[ailis-gateway] 启动失败：', error.message || error);
@@ -5966,6 +5984,10 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
     console.log('[app] before-quit');
+    if (editablePeriphery) {
+        void editablePeriphery.close().catch(error => console.warn('[periphery]', error.message));
+        editablePeriphery = null;
+    }
     isQuitting = true;
     quickControls?.dispose();
     if (visionRegionSelectionRequest) {
