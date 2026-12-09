@@ -52,6 +52,16 @@ test('package probe requires exact factory contents, physical worker dependencie
     write(lib, '');
     const check = () => packaged.checkLayout(resources, rows);
     assert.doesNotThrow(check);
+    const aliases = fs.mkdtempSync(path.join(os.tmpdir(), 'ailis layout alias '));
+    const alias = path.join(aliases, 'parent');
+    fs.symlinkSync(path.dirname(resources), alias, process.platform === 'win32' ? 'junction' : 'dir');
+    try {
+        const viaAlias = path.join(alias, path.basename(resources));
+        assert.equal(packaged.checkLayout(viaAlias, rows).templates, fs.realpathSync.native(templates));
+    } finally {
+        fs.unlinkSync(alias);
+        fs.rmdirSync(aliases);
+    }
     write(path.join(templates, 'unlisted.ts'), '');
     assert.throws(check, /Unexpected factory payload/);
     fs.unlinkSync(path.join(templates, 'unlisted.ts'));

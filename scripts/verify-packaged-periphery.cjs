@@ -10,6 +10,10 @@ const { host, factory } = require('../runtime/production-entrypoints.json').prof
 const sourceFiles = [...host, ...factory.map(name => 'outer/application/' + name)];
 
 function checkLayout(resources, rows) {
+    // macOS may stage the real app under /var -> /private/var. Resolve that
+    // ancestor, but still reject links at Resources and periphery-factory.
+    assert.ok(fs.lstatSync(resources).isDirectory(), 'Expected a regular resources directory');
+    resources = fs.realpathSync.native(resources);
     const unpacked = path.join(resources, 'app.asar.unpacked');
     const templates = path.join(resources, 'periphery-factory');
     const packaged = path.join(resources, 'app.asar');
