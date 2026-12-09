@@ -50,6 +50,10 @@
                                 <input id="chat-background-color" type="color" value="#edf5fc">
                             </label>
                             <span id="chat-color-notice" role="status" hidden></span>
+                            <label class="chat-companion-toggle" for="chat-companion-motion">
+                                <span>人物动态</span>
+                                <input id="chat-companion-motion" type="checkbox" checked>
+                            </label>
                         </fieldset>
                     </div>
                 </details>
@@ -73,7 +77,8 @@
 
         <div id="chat-body">
         <aside id="companion-scene" aria-label="AILIS">
-            <img src="./src/assets/chat/ailis-room.png" alt="AILIS 坐在窗边的书桌前" draggable="false" fetchpriority="high">
+            <img class="companion-illustration" src="./src/assets/chat/expressions/base.webp" alt="AILIS" draggable="false">
+            <span id="companion-status" role="status">正在加载 AILIS</span>
         </aside>
         <div id="chat-pane">
         <div id="chat-search-bar" hidden role="search">

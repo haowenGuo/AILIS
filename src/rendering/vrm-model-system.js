@@ -12,6 +12,7 @@ import { MToonRenderProfileController } from '../character/mtoon-render-profile-
 import { getRenderProfile, normalizeRenderProfileId } from '../character/render-profiles.js';
 import { createVrmDriver } from '../character/vrm-driver.js';
 import { CONFIG } from '../config.js';
+import { publishCompanionMouth } from '../companion-performance.js';
 
 const BASE_SCENE_CAMERA = Object.freeze({
     distance: 1.1,
@@ -159,7 +160,14 @@ function withLightLook(config = {}, { intensityScale = 1, yawDeg = 0 } = {}) {
 }
 
 export class VRMModelSystem {
-    constructor({ animationLoadingMode = 'eager' } = {}) {
+    constructor({ animationLoadingMode = 'eager', prefetchAnimations = true, publishMouth = true, fixedCamera = false, beforeFrame = null } = {}) {
+        this.fixedCamera = fixedCamera;
+        this.prefetchAnimations = prefetchAnimations;
+        this.publishMouth = publishMouth;
+        this.beforeFrame = beforeFrame;
+        this.animationEnabled = true;
+        this.animationFrame = 0;
+        this.disposed = false;
         this.scene = null;
         this.camera = null;
         this.renderer = null;
@@ -278,7 +286,8 @@ export class VRMModelSystem {
 
         this.initLight();
         this.applyPreferences();
-        window.addEventListener('resize', () => this.scheduleWindowResize(container));
+        this.resizeListener = () => this.scheduleWindowResize(container);
+        window.addEventListener('resize', this.resizeListener);
         this.animate();
 
         console.log('✅ 3D场景初始化完成');
@@ -667,13 +676,15 @@ export class VRMModelSystem {
         current.light.keyZ = lerp(current.light.keyZ, target.light.keyZ);
 
         const cameraDistance = current.camera.distance;
-        this.camera.position.set(
-            Math.sin(current.camera.yaw) * cameraDistance,
-            current.camera.height,
-            Math.cos(current.camera.yaw) * cameraDistance
-        );
-        this.controls.target.set(CONFIG.CAMERA_TARGET.x, current.camera.targetY, CONFIG.CAMERA_TARGET.z);
-        this.camera.lookAt(this.controls.target);
+        if (!this.fixedCamera) {
+            this.camera.position.set(
+                Math.sin(current.camera.yaw) * cameraDistance,
+                current.camera.height,
+                Math.cos(current.camera.yaw) * cameraDistance
+            );
+            this.controls.target.set(CONFIG.CAMERA_TARGET.x, current.camera.targetY, CONFIG.CAMERA_TARGET.z);
+            this.camera.lookAt(this.controls.target);
+        }
 
         if (this.ambientLight) {
             this.ambientLight.intensity = current.light.ambientIntensity;
@@ -888,6 +899,10 @@ export class VRMModelSystem {
                 );
             });
 
+            if (this.disposed) {
+                VRMUtils.deepDispose(gltf.scene);
+                return;
+            }
             this.vrm = gltf.userData.vrm;
             VRMUtils.rotateVRM0(this.vrm);
             this.vrm.scene.scale.set(1, 1, 1);
@@ -963,12 +978,13 @@ export class VRMModelSystem {
     }
 
     scheduleAnimationPrefetch() {
-        if (this.animationPrefetchScheduled || typeof document === 'undefined') {
+        if (this.disposed || !this.prefetchAnimations || this.animationPrefetchScheduled || typeof document === 'undefined') {
             return;
         }
         this.animationPrefetchScheduled = true;
 
         const prefetch = () => {
+            if (this.disposed) return;
             for (const fileInfo of CONFIG.ANIMATION_FILES) {
                 const link = document.createElement('link');
                 link.rel = 'prefetch';
@@ -1059,6 +1075,7 @@ export class VRMModelSystem {
             loader.load(
                 fileInfo.path,
                 (gltf) => {
+                    if (this.disposed) { resolve(); return; }
                     let vrmAnimation = gltf.userData.vrmAnimation;
                     if (!vrmAnimation && gltf.userData.vrmAnimations?.length > 0) {
                         vrmAnimation = gltf.userData.vrmAnimations[0];
@@ -1195,6 +1212,8 @@ export class VRMModelSystem {
     }
 
     setLipSyncValue(value) {
+        // 聊天窗是口型信号的接收端，不能再发布，避免同窗语音事件回环。
+        if (this.publishMouth !== false) publishCompanionMouth(value / CONFIG.MAX_MOUTH_OPEN);
         if (!this.isModelLoaded) return;
         this.isSpeaking = true;
         this.useExternalLipSync = true;
@@ -1202,6 +1221,7 @@ export class VRMModelSystem {
     }
 
     stopSpeaking() {
+        if (this.publishMouth !== false) publishCompanionMouth(0);
         if (!this.isModelLoaded || !this.vrm) return;
         this.isSpeaking = false;
         this.useExternalLipSync = false;
@@ -1224,7 +1244,7 @@ export class VRMModelSystem {
 
 
     scheduleWindowResize(container) {
-        if (this.resizeAnimationFrame) {
+        if (this.disposed || this.resizeAnimationFrame) {
             return;
         }
         this.resizeAnimationFrame = window.requestAnimationFrame(() => {
@@ -1250,7 +1270,8 @@ export class VRMModelSystem {
     }
 
     animate(timestamp = 0) {
-        requestAnimationFrame(this.animate);
+        if (this.disposed) return;
+        if (this.animationEnabled) this.animationFrame = requestAnimationFrame(this.animate);
         const fpsLimit = clampNumber(CONFIG.RENDER_FPS_LIMIT, 24, 60, 60);
         const frameIntervalMs = 1000 / fpsLimit;
         const currentTimestamp = timestamp || performance.now();
@@ -1266,7 +1287,9 @@ export class VRMModelSystem {
         } else {
             this.lastRenderTimestamp = currentTimestamp;
         }
-        const deltaTime = Math.min(this.clock.getDelta(), 0.1);
+        const elapsed = this.clock.getDelta();
+        const deltaTime = this.animationEnabled ? Math.min(elapsed, 0.1) : 0;
+        this.beforeFrame?.(this);
 
         this.characterRuntime?.beginFrame?.();
         if (this.mixer) this.mixer.update(deltaTime);
@@ -1287,6 +1310,35 @@ export class VRMModelSystem {
             this.controls.update();
         }
         this.renderer.render(this.scene, this.camera);
+    }
+
+    setAnimationEnabled(enabled) {
+        if (this.disposed) return;
+        cancelAnimationFrame(this.animationFrame);
+        this.animationEnabled = Boolean(enabled);
+        this.lastRenderTimestamp = 0;
+        this.clock.getDelta();
+        // 暂停时保留一帧真实模型；恢复时不补算隐藏期间的动画时间。
+        this.animate();
+    }
+
+    dispose() {
+        if (this.disposed) return;
+        this.disposed = true;
+        cancelAnimationFrame(this.animationFrame);
+        cancelAnimationFrame(this.resizeAnimationFrame);
+        clearTimeout(this.speechIdleResetTimer);
+        clearTimeout(this.expressionResetTimer);
+        window.removeEventListener('resize', this.resizeListener);
+        this.controls?.dispose();
+        this.mixer?.stopAllAction();
+        if (this.vrm?.scene) this.mixer?.uncacheRoot(this.vrm.scene);
+        this.motionController?.dispose();
+        if (this.scene) VRMUtils.deepDispose(this.scene);
+        this.renderer?.dispose();
+        this.renderer?.forceContextLoss();
+        this.renderer?.domElement.remove();
+        this.beforeFrame = null;
     }
 
 

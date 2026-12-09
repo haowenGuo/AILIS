@@ -11,9 +11,11 @@ import { t } from './i18n.js';
 import { ProactiveCompanionManager } from './proactive-companion-manager.js';
 import { toAssistantPayload } from './ailis-chat-service.js';
 import { submitTaskInput } from './task-interaction-client.js';
+import { createCompanionRelay } from './companion-performance.js';
 
 const CHAT_UI_EVENT_NAME = 'ailis-chat-ui-event';
 const CHAT_EXPRESSIVE_GESTURE_INTENTS = new Set([
+    'smile', 'wink', 'present', 'curious', 'agree', 'decline', 'sleepy', 'thanks', 'thinking',
     'greeting',
     'farewell',
     'success',
@@ -63,6 +65,10 @@ export class ChatTTSSystem {
         this.inputEl = document.getElementById('message-input');
         this.sendBtnEl = document.getElementById('send-btn');
         this.sessionId = this.getOrCreateSessionId();
+        this.companionRelay = createCompanionRelay({
+            send: payload => window.ailisDesktop?.emitChatEvent?.(payload),
+            session: () => this.sessionId
+        });
         this.messageHistory = [];
         this.historyRestored = false;
 
@@ -134,7 +140,7 @@ export class ChatTTSSystem {
                 if (!replay) { this.proactiveCompanion.stop(); this.proactiveCompanion.noteUserTurn(); }
             }
             else if (item.status === 'final') {
-                const payload = toAssistantPayload(item.text, { speechText: item.speechText });
+                const payload = toAssistantPayload(item.text, { speechText: item.speechText, surface: item.surface });
                 const element = this.createAIMessage();
                 this.updateMessageContent(element, payload.display_text, 'markdown');
                 if (!replay) this.startCommittedBubbleSpeech(payload, element, null);
@@ -456,6 +462,7 @@ export class ChatTTSSystem {
     }
 
     emitAvatarSpeechEvent(payload) {
+        this.companionRelay?.speech(payload);
         window.ailisDesktop?.emitChatEvent?.({ type: 'avatar-speech', speaking: payload.phase === 'start' || payload.phase === 'update' });
         window.dispatchEvent(new CustomEvent(AVATAR_SPEECH_EVENT_NAME, { detail: payload }));
     }
@@ -576,37 +583,54 @@ export class ChatTTSSystem {
         let alignment = payload.normalized_alignment || payload.alignment || null;
         const playbackGeneration = Number(this.speechPlaybackGeneration) || 0;
         const isCurrentPlayback = () => playbackGeneration === (Number(this.speechPlaybackGeneration) || 0);
-
         const playbackTask = (async () => {
             const prepare = window.ailisDesktop?.tts?.prepareSpokenReply;
-            if (prepare && !this.speechProvider?.isSpeechDisabled) {
+            if (prepare) {
                 trace('rewrite_requested');
-                const spoken = await prepare({ text: displayText, traceId });
-                if (!isCurrentPlayback()) { trace('discarded', { reason: 'playback_generation_changed' }); return; }
-                if (!spoken?.ok) {
-                    trace('rewrite_failed');
-                    this.showSystemNotice(spoken?.error || '口播整理暂时不可用', {
-                        level: 'warning', source: 'speech', code: 'spoken_reply_failed'
-                    });
+                let spoken;
+                try {
+                    spoken = await prepare({ text: displayText, traceId });
+                }
+                catch (error) {
+                    trace('rewrite_failed', { reason: 'bridge_exception' });
+                }
+                if (!isCurrentPlayback()) {
+                    trace('discarded', { reason: 'playback_generation_changed' });
                     return;
                 }
-                bubbleSpeechText = spoken.text;
-                trace('rewrite_received', { text: spoken.text, rewritten: spoken.rewritten });
-                speechPayload = {
-                    ...speechPayload,
-                    speech_text: spoken.text, speechText: spoken.text,
-                    bubble_text: spoken.text, bubbleText: spoken.text,
-                    audio_base64: null, alignment: null, normalized_alignment: null,
-                    surface: payload.surface ? { ...payload.surface, speechText: spoken.text, bubbleText: spoken.text } : null
+                if (!spoken?.ok) {
+                    trace('rewrite_failed', { reason: 'original_text_fallback' });
+                }
+                else {
+                    bubbleSpeechText = spoken.text;
+                    trace('rewrite_received', { text: spoken.text, rewritten: spoken.rewritten });
+                    speechPayload = {
+                        ...speechPayload,
+                        speech_text: spoken.text, speechText: spoken.text,
+                        bubble_text: spoken.text, bubbleText: spoken.text,
+                        audio_base64: null, alignment: null, normalized_alignment: null
+                    };
+                    alignment = null;
+                }
+                // The spoken reply owns the final cue. Legacy payload aliases
+                // must not take precedence over it in either renderer.
+                speechPayload = { ...speechPayload,
+                    personaSurface: null, persona_surface: null, personaOutput: null, persona_output: null,
+                    action: null, expression: 'neutral',
+                    surface: { ...(payload.surface || {}),
+                        action: null, legacyAction: '', expression: 'neutral', legacyExpression: 'neutral',
+                        emotion: spoken?.ok ? spoken.emotion : 'neutral',
+                        gestureIntent: spoken?.ok ? spoken.gestureIntent || 'none' : 'none',
+                        intensity: spoken?.ok ? spoken.intensity : undefined,
+                        taskState: 'speaking', speechText: bubbleSpeechText, bubbleText: bubbleSpeechText
+                    }
                 };
-                alignment = null;
-            } else {
-                trace('bypassed', { reason: prepare ? 'speech_disabled' : 'bridge_missing' });
+                this.executeAvatarCue(speechPayload, aiMessageDiv);
             }
-            const usedChunkedSpeech = await this.finishChunkedSpeechSession(
-                session,
-                bubbleSpeechText
-            );
+            else {
+                trace('bypassed', { reason: 'bridge_missing' });
+            }
+            const usedChunkedSpeech = await this.finishChunkedSpeechSession(session, bubbleSpeechText);
             if (!isCurrentPlayback()) {
                 return;
             }
@@ -622,7 +646,6 @@ export class ChatTTSSystem {
                 preserveMessageContent: true
             });
         })();
-
         void playbackTask.catch((error) => {
             trace('playback_failed', { reason: 'playback_exception' });
             if (isCurrentPlayback()) {
@@ -652,6 +675,7 @@ export class ChatTTSSystem {
     }
 
     stopLingeringSpeech(reason = 'new-turn') {
+        this.companionRelay?.stop();
         this.speechPlaybackGeneration = (Number(this.speechPlaybackGeneration) || 0) + 1;
         const session = this.activeChunkedSpeechSession;
         if (session) {
@@ -856,7 +880,7 @@ export class ChatTTSSystem {
         if (backgroundRunId) {
             this.backgroundStreams.delete(backgroundRunId);
         }
-        this.executeAvatarCue(payload, aiMessageDiv);
+        if (!window.ailisDesktop?.tts?.prepareSpokenReply) this.executeAvatarCue(payload, aiMessageDiv);
         this.updateMessageContent(aiMessageDiv, displayText);
         this.scrollToBottom();
         this.messageHistory.push({
@@ -911,7 +935,7 @@ export class ChatTTSSystem {
             };
             this.backgroundStreams.set(runId, entry);
         }
-        this.executeAvatarCue(payload, entry.aiMessageDiv);
+        if (!window.ailisDesktop?.tts?.prepareSpokenReply) this.executeAvatarCue(payload, entry.aiMessageDiv);
         this.updateMessageContent(entry.aiMessageDiv, displayText);
         this.scrollToBottom();
     }
@@ -951,7 +975,7 @@ export class ChatTTSSystem {
             if (!this.isTurnActive(turn)) {
                 return;
             }
-            this.executeAvatarCue(payload, aiMessageDiv);
+            if (!window.ailisDesktop?.tts?.prepareSpokenReply) this.executeAvatarCue(payload, aiMessageDiv);
             this.updateMessageContent(aiMessageDiv, payload.display_text || payload.speech_text || '...');
             this.scrollToBottom();
             this.messageHistory.push({
@@ -1054,7 +1078,7 @@ export class ChatTTSSystem {
                 this.removeMessageElement(aiMessageDiv);
                 return;
             }
-            this.executeAvatarCue(payload, aiMessageDiv);
+            if (!window.ailisDesktop?.tts?.prepareSpokenReply) this.executeAvatarCue(payload, aiMessageDiv);
             this.updateMessageContent(aiMessageDiv, payload.display_text || payload.speech_text || '...');
             this.scrollToBottom();
             this.messageHistory.push({
@@ -1209,7 +1233,7 @@ export class ChatTTSSystem {
     renderStreamingAssistantReply(payload, aiMessageDiv) {
         const displayText = payload.display_text || payload.speech_text || '';
 
-        this.executeAvatarCue(payload, aiMessageDiv);
+        if (!window.ailisDesktop?.tts?.prepareSpokenReply) this.executeAvatarCue(payload, aiMessageDiv);
         this.updateMessageContent(aiMessageDiv, displayText);
         this.scrollToBottom();
     }
@@ -1225,6 +1249,7 @@ export class ChatTTSSystem {
         }
 
         const allowChatMotion = shouldAllowChatMotion(payload);
+        this.companionRelay?.cue(getPayloadSurface(payload) || { expression: payload.expression });
         this.vrmSystem.applyPersonaSurfacePayload?.(payload, {
             messageId: aiMessageDiv?.dataset?.messageId || '',
             source: 'chat_tts',
@@ -1358,66 +1383,51 @@ export class ChatTTSSystem {
 
     async playFallbackSpeech(displayText, aiMessageDiv, payload = {}, options = {}) {
         const speechText = deriveTtsSpeechText(payload, displayText);
-        const durationMs = Math.min(
-            CONFIG.TEXT_ONLY_SPEECH_MAX_MS,
-            Math.max(CONFIG.TEXT_ONLY_SPEECH_MIN_MS, (speechText || displayText).length * CONFIG.TEXT_ONLY_SPEECH_CHAR_MS)
-        );
+        const durationMs = Math.min(CONFIG.TEXT_ONLY_SPEECH_MAX_MS, Math.max(CONFIG.TEXT_ONLY_SPEECH_MIN_MS, (speechText || displayText).length * CONFIG.TEXT_ONLY_SPEECH_CHAR_MS));
         const revealText = options.revealText !== false;
         const animateMouth = options.animateMouth !== false;
         const preserveMessageContent = options.preserveMessageContent === true;
-
         if (animateMouth) {
             this.vrmSystem.startFallbackSpeech();
-        } else {
+        }
+        else {
             this.vrmSystem.stopSpeaking();
         }
         this.executeAvatarCue(payload, aiMessageDiv);
-        if (animateMouth) {
-            this.startAvatarSpeech({
-                ...payload,
-                speech_text: speechText
-            }, displayText, aiMessageDiv);
-        }
-
+        this.startAvatarSpeech({
+            ...payload,
+            speech_text: speechText
+        }, displayText, aiMessageDiv);
         if (!revealText || preserveMessageContent) {
             if (!preserveMessageContent) {
                 this.updateMessageContent(aiMessageDiv, displayText);
                 this.scrollToBottom();
             }
             await new Promise((resolve) => window.setTimeout(resolve, durationMs));
-            if (animateMouth) {
+            if (animateMouth)
                 this.vrmSystem.stopSpeaking();
-                this.endAvatarSpeech(aiMessageDiv);
-            }
+            this.endAvatarSpeech(aiMessageDiv);
             return;
         }
-
         await new Promise((resolve) => {
             const startTime = performance.now();
-
             const renderFrame = (now) => {
                 const elapsedMs = now - startTime;
                 const progress = Math.min(1, elapsedMs / durationMs);
                 const visibleLength = Math.max(1, Math.round(displayText.length * progress));
-
                 this.updateMessageContent(aiMessageDiv, displayText.slice(0, visibleLength));
                 this.scrollToBottom();
-
                 if (progress >= 1) {
                     resolve();
                     return;
                 }
-
                 window.requestAnimationFrame(renderFrame);
             };
-
             window.requestAnimationFrame(renderFrame);
         });
-
-        if (animateMouth) {
+        if (animateMouth)
             this.vrmSystem.stopSpeaking();
-            this.endAvatarSpeech(aiMessageDiv);
-        }
+        this.endAvatarSpeech(aiMessageDiv);
     }
 
     showAutoplayHintOnce(error) {

@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto');
 // Allowlisted metadata only: never serialize provider errors, settings or speech text.
 function speechDiagnostic(event = {}) {
     const row = { at: new Date().toISOString() };
-    for (const key of ['stage', 'traceId', 'reason', 'inputChars', 'outputChars', 'personaChars', 'durationMs', 'unchanged', 'rewritten', 'bridgeAvailable', 'speechDisabled', 'generation', 'provider']) {
+    for (const key of ['stage', 'traceId', 'reason', 'providerCode', 'httpStatus', 'inputChars', 'outputChars', 'personaChars', 'durationMs', 'unchanged', 'rewritten', 'bridgeAvailable', 'speechDisabled', 'generation', 'provider']) {
         const value = event[key];
         if (['string', 'number', 'boolean'].includes(typeof value)) row[key] = typeof value === 'string' ? value.slice(0, 96) : value;
     }

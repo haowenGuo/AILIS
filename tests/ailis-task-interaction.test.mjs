@@ -38,6 +38,20 @@ test('receipt precedes execution; same message ID executes once', async t => {
     gateway.finish({ ok: true, status: 'completed', displayText: '完成' }); await tick();
     assert.equal(host.snapshot('test').runs[0].status, 'completed');
 });
+
+test('explicit model surface survives the host final record and reload without altering text', async t => {
+    const { rootDir, host, gateway, send } = setup(t);
+    await send(); await tick();
+    const surface = { emotion: 'comforting', intensity: .4, taskState: 'speaking' };
+    gateway.finish({ ok: true, status: 'completed', displayText: '我在这里。', speechText: '我在这里。', surface });
+    await tick();
+    const final = host.snapshot('test').runs[0].items.find(item => item.kind === 'assistant');
+    assert.deepEqual(final.surface, surface); assert.equal(final.text, '我在这里。');
+    host.dispose();
+    const restored = new AILISTaskInteraction({ rootDir, gateway: new Gateway() });
+    try { assert.deepEqual(restored.snapshot('test').runs[0].items.find(item => item.kind === 'assistant').surface, surface); }
+    finally { restored.dispose(); }
+});
 test('queued input does not claim inclusion until the request boundary', async t => {
     const { host, gateway, send } = setup(t); const first = await send(); await tick();
     const added = await send({ expectedRunId: first.runId, clientMessageId: 'message-0002', text: '只读，不要改文件' });

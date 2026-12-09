@@ -1,0 +1,116 @@
+{
+  "source": "User-approved illustration preview, 2026-11-11",
+  "method": "Redrawn frames, registered and region-isolated; no optical-flow or temporal crossfade",
+  "files": [
+    {
+      "from": "redraw-v2/00-neutral-preview.webp",
+      "to": "base.webp",
+      "sha256": "4651029DF53A37C697F8BDE877C8D9E9A29844D6EA774BFBF4E87A5D3E3D29D3"
+    },
+    {
+      "from": "redraw-v2/00-neutral.webp",
+      "to": "00-neutral.webp",
+      "sha256": "5ADFF5F1D642FD346280D50D96B9B73FF74580E9E5399972DD19FE6E045BCF71"
+    },
+    {
+      "from": "redraw-v2/00-neutral-blink.webp",
+      "to": "00-neutral-blink.webp",
+      "sha256": "A2C7D95FEDFD54DF6761E08E7D44720C55724D57BC798B4AB1B49568447F01A0"
+    },
+    {
+      "from": "redraw-v2/03-delighted.webp",
+      "to": "03-delighted.webp",
+      "sha256": "5C5F9BF1230D9E3F33123A30E2F56307E609ECDF37139F72B4A22F8422D1077C"
+    },
+    {
+      "from": "redraw-v2/03-delighted-blink.webp",
+      "to": "03-delighted-blink.webp",
+      "sha256": "C628A8D36892DEC2A8F63CA10D7E7426841BF8267E4C5CD6C2B0A76F6EA7797B"
+    },
+    {
+      "from": "redraw-v2/04-reassuring.webp",
+      "to": "04-reassuring.webp",
+      "sha256": "09A171F437E96B861A1E02920E3EBDB083D23BF494997AA40CCCCC469AF9D081"
+    },
+    {
+      "from": "redraw-v2/04-reassuring-blink.webp",
+      "to": "04-reassuring-blink.webp",
+      "sha256": "A8FE3FB4AF20B59F2927BEE67337B879A81EBE8E219BC2A755447A5475708A93"
+    },
+    {
+      "from": "redraw-v2/05-curious.webp",
+      "to": "05-curious.webp",
+      "sha256": "E7FA1C46BBDF542392D1DF6CD0F1CE5B81E08DB3B825DC280CCA35D0F242DA18"
+    },
+    {
+      "from": "redraw-v2/05-curious-blink.webp",
+      "to": "05-curious-blink.webp",
+      "sha256": "5199C2F012D4D5D4B73AA34A8DC69C4F01DEA55412A74242B0AB066ED25F14DC"
+    },
+    {
+      "from": "redraw-v2/06-sleepy.webp",
+      "to": "06-sleepy.webp",
+      "sha256": "20D55AE5BB628E5A505B6B0A6B84AE5D917CE4815525EDC3092C9DE88A4AD0DB"
+    },
+    {
+      "from": "redraw-v2/06-sleepy-blink.webp",
+      "to": "06-sleepy-blink.webp",
+      "sha256": "E2274C599B8A50B4F9B4C45DBBD68B662A31F0F53F1705B28998819E3D7D828D"
+    },
+    {
+      "from": "expressions-extra/07-shy.webp",
+      "to": "07-shy.webp",
+      "sha256": "EC22FC8FBD4FCF0ACAB6B44902A603A6C6CC37D60BC838F8A6CCA642E4B0DEED"
+    },
+    {
+      "from": "expressions-extra/08-puzzled.webp",
+      "to": "08-puzzled.webp",
+      "sha256": "7E7C333EC63B8FDD40A2D67F530B000166943558DFDE659357748B14B3F72206"
+    },
+    {
+      "from": "expressions-extra/09-concerned.webp",
+      "to": "09-concerned.webp",
+      "sha256": "252F129FC6EF3CF785AA71968CEEB48B80CC430C93D322A8A71A6A32FB1CC56F"
+    },
+    {
+      "from": "expressions-extra/10-pout.webp",
+      "to": "10-pout.webp",
+      "sha256": "29D9942D5A9AEFC82768218F7B296C72C0A24EB9AFBD76D9B81ED10571039A66"
+    },
+    {
+      "from": "expressions-extra/11-wink.webp",
+      "to": "11-wink.webp",
+      "sha256": "32589961CF0068497B84AD5817E51524B35782F6EDCC181D0C935CEA949B504A"
+    },
+    {
+      "from": "frames/01-welcome-01.png",
+      "to": "01-welcome-01.png",
+      "sha256": "1209974A913815F1EE2C0474C2EE5AE1F1B73147155E2CBC8027ED085B6F2940"
+    },
+    {
+      "from": "frames/01-welcome-02.png",
+      "to": "01-welcome-02.png",
+      "sha256": "2C55713B05E318A685642A96AEC55DC28FED22A8C45C0A7734DDD2A2C768CE46"
+    },
+    {
+      "from": "01-welcome.png",
+      "to": "01-welcome.png",
+      "sha256": "56F5F2206A1B8169B5F5A16456E8CE57EB38C0D8AC7D12CE18482488ACBEFAEB"
+    },
+    {
+      "from": "frames/02-thinking-01.png",
+      "to": "02-thinking-01.png",
+      "sha256": "3D4D620A65ABC1ACCCD592551DA788C3129B8A25D8F18B2F1FD14E4C11E6EF3C"
+    },
+    {
+      "from": "frames/02-thinking-02.png",
+      "to": "02-thinking-02.png",
+      "sha256": "CE87928483F9FC6F708FD7660F0217EFADC826C19D700107A95AB860B59323FC"
+    },
+    {
+      "from": "02-thinking.png",
+      "to": "02-thinking.png",
+      "sha256": "E3924CC46590CC927200AE5D42DA5B2E286EF90EBE24523537FAB3C80122279C"
+    }
+  ]
+}

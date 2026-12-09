@@ -15,6 +15,7 @@ import {
 import { applyI18n, setUiLanguage, t } from './i18n.js';
 import { installChatSearch } from './chat-search.js';
 import { installChatAppearance } from './chat-appearance.js';
+import { installChatCompanion } from './chat-companion-scene.js';
 import { TaskInteractionView } from './task-interaction-view.js';
 
 function getMessageClassName(role) {
@@ -62,6 +63,12 @@ window.addEventListener('DOMContentLoaded', () => {
     let taskStorageError = '';
     let taskSendError = '';
     const taskApi = window.ailisDesktop?.tasks;
+    const companion = installChatCompanion({
+        root: document.getElementById('companion-scene'),
+        toggle: document.getElementById('chat-companion-motion'), translate: t
+    });
+    companion.state.setSession(localStorage.getItem('session_id') || '');
+    let lastCompanionCue = '';
     const taskStop = document.createElement('button');
     taskStop.id = 'task-stop-button'; taskStop.className = 'task-button'; taskStop.type = 'button';
     taskStop.textContent = '■'; taskStop.title = '停止当前任务'; taskStop.setAttribute('aria-label', '停止当前任务'); taskStop.hidden = true;
@@ -188,6 +195,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     function updateComposerState() {
+        companion.state.setActivity(isRecording ? 'listening' : (isBusy || isTranscribing || isCapturingVision) ? 'thinking' : 'idle');
         const hasDraft = Boolean(inputEl.value.trim() || pendingVisionAttachment || pendingFileAttachments.length);
         sendBtnEl.dataset.mode = !taskApi && isBusy ? 'interrupt' : 'send';
         setIconButtonLabel(sendBtnEl, taskApi ? t('发送') : isBusy ? (interruptPending ? t('正在中断') : t('中断对话')) : t('发送'));
@@ -1335,7 +1343,11 @@ window.addEventListener('DOMContentLoaded', () => {
         void window.ailisDesktop?.showControlPanel?.();
     });
 
-    window.ailisDesktop?.onChatEvent?.((payload = {}) => {
+    const unsubscribeChatEvent = window.ailisDesktop?.onChatEvent?.((payload = {}) => {
+        if (payload.type === 'companion-cue' || payload.type === 'companion-voice') {
+            companion.state.accept(payload);
+            return;
+        }
         if (payload.type === 'avatar-speech') {
             avatarSpeaking = payload.speaking === true;
             syncContinuousAsr(500);
@@ -1403,6 +1415,8 @@ window.addEventListener('DOMContentLoaded', () => {
     });
 
     window.addEventListener('beforeunload', () => {
+        companion.dispose();
+        unsubscribeChatEvent?.();
         voiceGeneration++;
         taskView?.dispose();
         disposeChatSearch();
@@ -1421,13 +1435,20 @@ window.addEventListener('DOMContentLoaded', () => {
         notice: message => showSystemNotice({ level: 'error', message }),
         restoreDraft: text => { inputEl.value = inputEl.value ? `${inputEl.value}\n${text}` : text; resizeInput(); updateComposerState(); inputEl.focus(); },
         onState: snapshot => {
+            companion.state.setSession(snapshot.sessionId || taskView?.sessionId || '');
             taskStorageError = snapshot.storageError || '';
             isBusy = Boolean(snapshot.activeRunId);
             interruptPending = snapshot.runs.find(run => run.id === snapshot.activeRunId)?.status === 'stopping';
             currentMessages = snapshot.runs.flatMap(run => run.items.filter(item => item.kind === 'user' || item.kind === 'assistant').map(item => ({
                 id: item.id, role: item.kind === 'user' ? 'user' : 'assistant', content: item.text, pending: item.status !== 'final' && item.kind !== 'user'
             })));
-            updateComposerState(); scrollToBottom({ force: !hasSnapshot }); hasSnapshot = true; syncContinuousAsr();
+            updateComposerState();
+            const final = snapshot.runs.flatMap(run => run.items).findLast(item => item.kind === 'assistant' && item.status === 'final');
+            const cueId = `${companion.state.sessionId}:${final?.id || ''}`;
+            if (!isBusy && cueId !== lastCompanionCue) {
+                lastCompanionCue = cueId; companion.state.cue(final?.surface);
+            }
+            scrollToBottom({ force: !hasSnapshot }); hasSnapshot = true; syncContinuousAsr();
         }
     });
     resizeInput();

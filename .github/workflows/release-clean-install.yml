@@ -152,6 +152,10 @@ jobs:
           tests/ailis-context-budget.test.mjs
           tests/ailis-unified-compaction.test.mjs
           tests/ailis-hierarchical-user-memory.test.mjs
+          tests/chat-companion-scene.test.mjs
+          tests/chat-tts-streaming-lip-sync.test.mjs
+          tests/ailis-spoken-reply.test.mjs
+          tests/tts-speech-text.test.mjs
           tests/ailis-memory-completion-status.test.mjs
           tests/ailis-production-closure.test.mjs
           tests/chat-appearance.test.mjs
@@ -184,7 +188,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ailis-v1.5.0-${{ matrix.target }}-${{ github.sha }}
+          name: ailis-v1.6.0-${{ matrix.target }}-${{ github.sha }}
           compression-level: 0
           retention-days: 7
           path: |

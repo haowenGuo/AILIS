@@ -16,9 +16,10 @@ const git = (...args) => execFileSync('git', args, {
 
 assert.equal(git('status', '--porcelain'), '', 'Release source must be clean');
 assert.equal(pkg.name, 'ailis');
-assert.equal(pkg.version, '1.5.0');
+assert.equal(pkg.version, '1.6.0');
 assert.equal(Object.hasOwn(pkg, 'ailisHierarchicalMemoryTrial'), false);
-assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'release/v1.5.0-memory-trail'));
+assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'release/v1.6.0'));
+assert.equal(git('merge-base', 'v1.5.0', 'HEAD'), git('rev-parse', 'v1.5.0^{commit}'));
 assert.match(fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.cjs'), 'utf8'),
     /HIERARCHICAL_MEMORY_ENABLED\s*=\s*true/);
 
