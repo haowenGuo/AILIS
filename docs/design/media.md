@@ -24,13 +24,15 @@ SpeechProvider 选择合成方式。桌面设置提供 off、server 和 cosyvoic
 
 ## 角色呈现
 
-rendering/index.js 暴露 VRMModelSystem、对话气泡和鼠标命中测试接口。VRMModelSystem 管理场景、模型、相机、灯光和渲染；character 模块管理状态、动作、表情和 render profile。
+桌面端的[桌宠](../../src/desktop-pet-app.js)和[聊天窗口](../../src/r12-chat-companion.js)共用 [R12 入口](../../src/character/fixed-r12.js)。桌宠负责播放和发送表演信号，聊天窗口跟随同一段口播，不再单独规划。网页的 VRM 渲染器由独立入口使用。
+
+[口播](../../electron/ailis-spoken-reply.cjs)按句段给出表演意图或明确动作。[动作导演](../../src/character/r12-intent-director.js)在语义相符的候选中考虑近期使用频率；[女仆动作库](../../src/character/r12-maid.js)匹配精调动作。明确指定的身体动作保留直接执行路径。动作目录包含组合、互动、基础动作和单独表情，旧版对照不参与播放。
 
 文字显示、播报清洗和动作映射共同形成最终交互效果。修改呈现层时，分别核对原始回答、显示文本、语音文本和实际画面。
 
-## 资源与资产包
+## 桌面资源
 
-资产包通过 manifest 指定类型、标识、版本和资源路径，可以配置渲染风格、人物样式、声音或模型。示例 cinematic skin 使用内置角色，并提供三个 profile 文件。
+桌面构建由 [stage-r12](../../scripts/stage-r12.mjs) 写入模型和运行库并逐项校验。模型描述引用 LivingIdle 作为默认待机；加载时不读取旧的 VRM 人物包。桌面产物出现第二个模型或 VRM 动作文件会使校验失败。
 
 动作候选由 catalog 登记文件、来源、风格和审核字段；贴纸由映射表选取。素材接入需要文件检查、实际画面验收和来源／许可记录。
 
@@ -40,4 +42,4 @@ rendering/index.js 暴露 VRMModelSystem、对话气泡和鼠标命中测试接�
 
 验证顺序建议为文本回答、单独转写、固定文本合成、流式播放与打断、角色动作。单元测试覆盖参数和协议，麦克风、播放设备、穿模、掉帧和长时运行需要实际环境验证。
 
-源码：[SpeechProvider](../../src/speech-provider.js)、[聊天 TTS](../../src/chat-tts-system.js)、[分块队列](../../src/realtime-voice/tts-playback-queue.js)、[ASR](../../electron/local-asr-manager.cjs)、[CosyVoice3](../../electron/desktop-cosyvoice3-tts.cjs)、[渲染入口](../../src/rendering/index.js)、[资产包](../../electron/asset-pack-runtime.cjs)、[组件清单](../../installer/ailis-runtime-components.json)。
+源码：[SpeechProvider](../../src/speech-provider.js)、[聊天 TTS](../../src/chat-tts-system.js)、[分块队列](../../src/realtime-voice/tts-playback-queue.js)、[ASR](../../electron/local-asr-manager.cjs)、[CosyVoice3](../../electron/desktop-cosyvoice3-tts.cjs)、[Live2D 渲染器](../../src/character/live2d-model-system.js)、[组件清单](../../installer/ailis-runtime-components.json)。

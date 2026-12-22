@@ -29,6 +29,7 @@ asarUnpack:
   - node_modules/node-pty/**/*
   - dist/**/*
   - electron/**/*.cjs
+  - electron/**/*.mjs
   - electron/**/*.py
   - scripts/**/*.cjs
   - scripts/**/*.py

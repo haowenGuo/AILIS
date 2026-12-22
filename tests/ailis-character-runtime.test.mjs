@@ -14,7 +14,7 @@ import { getLoadableMotionFiles, listMotionIntakeEntries, listMotionIntakeSource
 import { createPersonaSurfaceFromPayload, normalizePersonaSurfaceState } from '../src/character/persona-surface.js';
 import { CONFIG } from '../src/config.js';
 
-test('default avatar model uses the approved AILIS VRM asset', () => {
+test('web avatar configuration keeps the approved AILIS VRM asset', () => {
     assert.equal(CONFIG.MODEL_PATH, 'Resources/AILIS.vrm');
     assert.ok(!CONFIG.MODEL_PATH.includes('AILIS_18.vrm'));
 });

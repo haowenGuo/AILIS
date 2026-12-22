@@ -25,6 +25,7 @@ async function build() {
     const identity={version,commit:git('rev-parse','HEAD'),platform:process.platform,arch:process.arch,files:[]};
     const required=['electron/main.cjs','electron/ailis-gateway.cjs','electron/agent-loop/runner.cjs',
         'electron/ailis-runtime-budget.cjs',
+        'electron/ailis-spoken-reply.cjs','electron/r12-performance.mjs',
         'electron/ailis-code-mode-runtime.cjs','electron/ailis-code-mode-worker.cjs','electron/codex-code-mode-protocol.cjs',
         'electron/ailis-platform-adapter.cjs','electron/ailis-local-patch.cjs','electron/local-asr-manager.cjs',
         'electron/voice-runtime-bootstrap.cjs','electron/desktop_asr_worker.py',
@@ -72,7 +73,7 @@ async function build() {
     await fs.writeFile(path.join(release,`AILIS-Release-${version}-${key}.json`),JSON.stringify({
         ...identity,buildOS:os.release(),builtAt:new Date().toISOString(),artifacts:files,
         signing:process.platform==='darwin'?'ad-hoc; not Developer ID signed or notarized':'not publisher signed',
-        included:['application','private Python 3.12.10','CPU inference dependencies','complete Whisper Small model'],
+        included:['application','bundled R12 Live2D character and licensed runtime','private Python 3.12.10','CPU inference dependencies','complete Whisper Small model'],
         excluded:['CUDA','CosyVoice','local TTS model','user configuration','API keys']},null,2));
 }
 async function verify({unpacked=false}={}) {

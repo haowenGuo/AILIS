@@ -31,7 +31,9 @@ extraMetadata:
   main: electron/main.cjs
 asar: true
 asarUnpack:
+  - dist/**/*
   - electron/**/*.cjs
+  - electron/**/*.mjs
   - electron/**/*.py
   - scripts/**/*.cjs
   - scripts/**/*.py

@@ -86,6 +86,21 @@ test('the real main-process drag handlers change position with a fixed canonical
         assert.equal(positions, 4);
         assert.equal(sent.length, 4);
         assert.ok(sent.every(s => s.event === 'ailis:pet-window-layout'));
+        calls.get('ailis:begin-drag-pet-window')(event);
+        const base = context.petDialogueCollapsedBounds;
+        const origin = { ...cursor };
+        const moveTo = (x,y) => {
+            cursor = { x: origin.x + x - base.x, y: origin.y + y - base.y };
+            calls.get('ailis:drag-pet-window')(event);
+        };
+        for (let x=400; x<700; x++) moveTo(x, 300);
+        assert.equal(positions, 304, 'native dragging must not be throttled');
+        assert.equal(sent.length, 5, 'one layout for 300 interior movements');
+        moveTo(0, 0);
+        assert.equal(sent.length, padding ? 6 : 5, 'notify when edge clipping changes');
+        moveTo(450, 300);
+        assert.equal(sent.length, padding ? 7 : 5, 'restore the full viewport');
+        calls.get('ailis:end-drag-pet-window')(event);
     }
 });
 

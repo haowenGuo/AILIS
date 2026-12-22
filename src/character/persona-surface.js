@@ -23,6 +23,7 @@ export const PERSONA_EMOTIONS = Object.freeze([
 ]);
 
 export const PERSONA_GESTURE_INTENTS = Object.freeze([
+    'smile', 'wink', 'present', 'curious', 'agree', 'decline', 'sleepy', 'thanks',
     'none',
     'greeting',
     'farewell',

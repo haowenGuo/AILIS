@@ -659,6 +659,21 @@ export class SpeechProvider {
         return this.lastTTSErrors[0]?.message || '';
     }
 
+    async synthesizeSpokenBeat(text, { isCurrent = () => true } = {}) {
+        // Same selected provider and fallback order as ordinary desktop speech.
+        const failures = [];
+        for (const candidate of this.ttsCandidates.filter(canCandidateSynthesize)) {
+            if (!isCurrent() || this.isSpeechDisabled) break;
+            try {
+                return await candidate.synthesizeSpeech(text);
+            } catch (error) {
+                failures.push({ provider: candidate.id, message: error.message });
+            }
+        }
+        if (failures.length) this.lastTTSErrors = failures;
+        throw new Error('当前语音服务未能合成口播片段');
+    }
+
     createChunkedSession(options = {}) {
         if (this.isSpeechDisabled) {
             return null;

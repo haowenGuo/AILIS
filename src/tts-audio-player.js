@@ -103,10 +103,14 @@ export class TTSAudioPlayer {
         alignment,
         onTextProgress,
         onPlaybackStart,
-        onPlaybackEnd
+        onPlaybackEnd,
+        isCurrent = () => true
     }) {
+        if (!isCurrent()) return;
         await this.stop();
+        if (!isCurrent()) return;
         await this.unlock();
+        if (!isCurrent()) return;
         this.resetLipSyncState();
 
         const safeAlignment = getSafeAlignment(alignment, displayText);

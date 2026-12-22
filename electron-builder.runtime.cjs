@@ -42,6 +42,7 @@ module.exports = {
     },
     beforePack: async context => {
         assertDesktopBuild(context.packager.projectDir);
+        require('./scripts/r12-inventory.cjs').verifyR12(require('node:path').join(context.packager.projectDir, 'dist'));
         if (context.packager.config.extraMetadata?.ailisBundledAsr) {
             await assertBundledAsr(context.packager.projectDir, context.electronPlatformName, context.arch);
         }

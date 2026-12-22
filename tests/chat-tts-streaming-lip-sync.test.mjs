@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import test from 'node:test';
+import test, { beforeEach, afterEach } from 'node:test';
 
 import { ChatTTSSystem } from '../src/chat-tts-system.js';
+
+// The renderer's diagnostic bridge is optional, but its browser window exists.
+// Give every test an isolated window, including tests following one that deletes it.
+let originalWindow;
+beforeEach(() => { originalWindow = globalThis.window; globalThis.window = {}; });
+afterEach(() => {
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+});
 
 test('host unknown state blocks avatar input and stops proactive scheduling', async () => {
     const previousWindow = globalThis.window, previousStorage = globalThis.localStorage;
@@ -87,7 +96,7 @@ test('failed TTS text fallback can explicitly keep the mouth closed', async () =
     } finally {
         delete globalThis.window;
     }
-    assert.deepEqual(calls, ['mouth-stop', 'cue', 'text', 'scroll']);
+    assert.deepEqual(calls, ['mouth-stop', 'cue', 'avatar-start', 'text', 'scroll', 'avatar-stop']);
 });
 
 test('TTS failures use the system notice channel instead of adding chat messages', async () => {

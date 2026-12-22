@@ -20,6 +20,9 @@ test('desktop closure has explicit evidence for subprocesses and runtime resourc
     for (const file of ['electron/main.cjs', 'electron/preload.cjs', 'electron/ailis-code-mode-worker.cjs',
         'electron/quick-controls-preload.cjs', 'electron/quick-controls-window.cjs',
         'quick-controls.html', 'src/quick-controls.js',
+        'electron/ailis-spoken-reply.cjs', 'electron/r12-performance.mjs',
+        'src/desktop-pet-app.js', 'src/r12-chat-companion.js', 'src/character/fixed-r12.js',
+        'src/character/r12-maid.js', 'src/character/r12-intent-director.js',
         'scripts/mcp-ailis-research-server.cjs', 'scripts/ailis-stockfish-engine.cjs',
         'scripts/ailis-crawl4ai-worker.py', 'scripts/ailis-python-search-worker.py', 'scripts/ailis-ragflow-lite-worker.py',
         'vendor/ragflow-lite/upstream/rag__app__table.py', 'electron/cosyvoice3_tts_worker.py',
@@ -50,6 +53,9 @@ test('each retained file has an acyclic explanation ending at a product entry', 
 
 test('desktop excludes hosted, CLI evaluation, test and legacy demo; other profiles retain their own entry', () => {
     const shipped = desktopFiles();
+    for (const file of ['src/pet-app.js', 'src/rendering/vrm-model-system.js', 'electron/asset-pack-runtime.cjs']) {
+        assert.ok(!report.files.includes(file), file);
+    }
     for (const file of ['electron/ailis-hosted-runtime.cjs', 'electron/ailis-humanlike-eval.cjs',
         'electron/kokoro_tts_worker.py', 'src/browser-speech-recognition.js', 'Test/app.js', 'index.html'])
         assert.ok(!shipped.includes(file), file);

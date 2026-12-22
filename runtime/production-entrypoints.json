@@ -36,6 +36,6 @@
     "Electron and production npm dependencies, including the selected Stockfish engine binary",
     "Python dependencies for research, RAGFlow table import, ASR and TTS; the source subset does not install interpreters or model weights",
     "Configured provider, external MCP servers and optional OpenClaw SDK are runtime integrations, not first-party source files",
-    "Renderer VRM/motion/public assets are emitted by the existing asset build; not inferred from JS imports alone"
+    "Desktop R12 model, motion and Cubism runtime files are staged and hash-verified by scripts/stage-r12.mjs; web VRM assets are separate"
   ]
 }

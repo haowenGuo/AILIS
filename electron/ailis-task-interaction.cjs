@@ -254,7 +254,8 @@ class AILISTaskInteraction extends EventEmitter {
                 const finalText = result?.displayText || result?.text || '';
                 if (!stopped && finalText) {
                     this.record(sessionId, { type: 'item', runId: id,
-                        item: { id: `${id}:final`, kind: 'assistant', text: finalText, status: 'final', speechText: result.speechText || finalText } });
+                        item: { id: `${id}:final`, kind: 'assistant', text: finalText, status: 'final', speechText: result.speechText || finalText,
+                            ...(result.surface ? { surface: result.surface } : {}) } });
                     // Explicit Markdown references only; never scan attachments/stdout or alter the reply.
                     await require('./ailis-task-artifacts.cjs').registerFinalArtifacts(this, sessionId, id, finalText);
                 }

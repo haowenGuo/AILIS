@@ -33,7 +33,7 @@ Talk to AILIS naturally, like a companion. When there is work to do, she can und
 
 <table>
   <tr>
-    <td width="33%" valign="top"><h3>Visible</h3>A VRM desktop character with expressions, motions, lip sync, and dialogue bubbles. AI no longer has to feel like an empty text box.</td>
+    <td width="33%" valign="top"><h3>Visible</h3>The built-in R12 Live2D character reacts to touch and matches gestures and expressions to spoken replies. AI no longer has to feel like an empty text box.</td>
     <td width="33%" valign="top"><h3>Conversational</h3>Voice input and natural speech output are available alongside quiet, fast text interaction.</td>
     <td width="33%" valign="top"><h3>Context-aware</h3>With permission, AILIS can understand screens, windows, captured regions, and local files without making you repeat the context.</td>
   </tr>
@@ -102,7 +102,7 @@ Humanlike checkpoints come from 30-day companion scenarios, not a 30-day real-us
 
 ## What Works Today
 
-- [x] A resident VRM character, chat window, and control panel on Windows
+- [x] A resident R12 Live2D character, chat window, and control panel on Windows
 - [x] Realtime interaction through text, voice, expressions, and motion
 - [x] Permission-aware screen, window, file, and code context
 - [x] Search, web, code, file, email, and computer-operation tools

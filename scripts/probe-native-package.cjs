@@ -22,6 +22,7 @@ for(const row of inventory.files) {
     assert.equal(fs.statSync(target).size,row.bytes,row.path);
     assert.equal(crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex'),row.sha256,row.path);
 }
-const report={success:true,platform:process.platform,arch:process.arch,version:metadata.version,sourceCommit:identity.commit,
+const r12 = require('./r12-inventory.cjs').verifyR12(path.join(resources, 'app.asar.unpacked', 'dist'));
+const report={success:true,r12,platform:process.platform,arch:process.arch,version:metadata.version,sourceCommit:identity.commit,
     verifiedSourceFiles:identity.files.length,verifiedRuntimeFiles:inventory.files.length,runtimeBytes:inventory.totalBytes};
 fs.writeFileSync(reportFile,JSON.stringify(report,null,2));console.log(JSON.stringify(report));

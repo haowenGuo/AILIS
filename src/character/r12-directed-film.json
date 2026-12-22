@@ -1,0 +1,12 @@
+[
+    ["director","抿嘴偷看","交叠裙前 · 偷看 · 矜持","P1","R",[[8,"shy",{"hands":"交叠裙前","gaze":"偷看","head":"低头","legs":"并膝","rhythm":"轻摆","style":"矜持","ending":"回望"}]]],
+    ["director","藏起笑意","捂脸 · 闭眼 · 慌张","P2","R",[[8,"shy",{"hands":"捂脸","eyes":"闭眼","body":"缩肩","rhythm":"轻颤","style":"慌张","tempo":"先快后慢","ending":"回望"}]]],
+    ["director","才没有呢","抱臂 · 侧看 · 傲娇","P3","R",[[8,"shy",{"hands":"抱臂","head":"微抬","gaze":"望向一旁","body":"侧倾","legs":"换重心","style":"傲娇","ending":"回望","side":"左"}]]],
+    ["director","好吧，谢谢啦","捏裙角 · 轻点头 · 优雅","P4","R",[[8,"shy",{"hands":"捏裙角","gaze":"低垂","eyes":"眯眼","body":"前倾","style":"优雅","rhythm":"轻摆","ending":"轻点头","legs":"并膝"}]]],
+    ["director","跟你说个秘密","左手掩嘴 · 右手竖指 · 歪头","P5","R",[[8,"happy",{"leftHand":"轻掩嘴","rightHand":"竖指","gaze":"躲闪","head":"歪头","style":"俏皮","side":"左","ending":"回望"}]]],
+    ["director","给你看看","左手摊掌 · 右手举拳 · 双拍","P6","R",[[8,"happy",{"leftHand":"摊掌","rightHand":"举拳","eyes":"单眼眨","head":"歪头","rhythm":"双拍","style":"俏皮","tempo":"轻快"}]]],
+    ["director","小小心意","比心 · 低头 · 矜持","P7","R",[[8,"love",{"hands":"比心","eyes":"闭眼","head":"低头","style":"矜持","legs":"并膝","ending":"多停一拍"}]]],
+    ["director","再送一颗","比心 · 歪头 · 单眼眨 · 抬脚","P8","R",[[8,"love",{"hands":"比心","eyes":"单眼眨","head":"歪头","legs":"抬脚","side":"左","style":"俏皮","rhythm":"轻摆","ending":"回望"}]]],
+    ["director","看这边！","左手招手 · 右手托腮 · 轻摆","P9","R",[[8,"happy",{"leftHand":"招手","rightHand":"托腮","gaze":"注视","head":"歪头","rhythm":"轻摆","style":"俏皮","side":"右"}]]],
+    ["director","一口气，三段表现","捧脸 → 单手招手 → 比心","P10","R",[[8,"shy",{"hands":"捧脸","gaze":"偷看","style":"矜持"}],[42,"happy",{"leftHand":"招手","head":"歪头","style":"俏皮"}],[84,"love",{"hands":"比心","eyes":"闭眼","style":"优雅"}]]]
+]
