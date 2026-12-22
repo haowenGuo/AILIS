@@ -25,14 +25,14 @@ The chat keeps the full answer. With speech enabled, the character can deliver a
 
 ## Evaluation results
 
-| Benchmark | AILIS | Scope and model |
+| Benchmark | AILIS | Evaluation scope |
 | --- | ---: | --- |
-| [GAIA validation](docs/evaluation.md) | **89.09%** | GPT-6.3 Astra · xhigh. 147 / 165 after offline answer review by Codex |
-| [LoCoMo regular QA](docs/evaluation-locomo-20261218.md) | **85.39%** | GPT-6.3 Astra · xhigh. 1,315 / 1,540, blind grading |
-| [Agents’ Last Exam](docs/evaluation-ale-20261012.md) | 49.35 / 100 | GPT-6 Luna · xhigh. Mean reward on 98 tasks with partial credit |
-| Terminal-Bench 2.1 | 74.71% | GPT-5.6 Luna · Max. 65 passes out of 87 valid tasks |
+| [GAIA validation](docs/evaluation.md) | **89.09%** | 147 / 165 correct after offline answer review |
+| [LoCoMo regular QA](docs/evaluation-locomo-20261218.md) | **85.39%** | 1,315 / 1,540 correct, blind grading |
+| [Agents’ Last Exam](docs/evaluation-ale-20261012.md) | 49.35 / 100 | Historical run: mean reward on 98 Docker tasks, including partial credit |
+| Terminal-Bench 2.1 | 74.71% | Historical run: 65 passes out of 87 valid tasks (89 attempted) |
 
-GAIA cached **95.38%** of input tokens (71,048,685 / 74,486,498). These are project runs, not official rankings or tests of the 1.8 installers. The earlier GAIA result (94 / 122) covered a different subset and used a different model and budget. [Reproduction and limitations](evals/gaia-v3/README.md)
+GAIA cached **95.38%** of input tokens (71,048,685 / 74,486,498). These are project runs, not official rankings or tests of the 1.8 installers. The earlier GAIA result (94 / 122) covered only a subset and used a different evaluation setup. [Reproduction and limitations](evals/gaia-v3/README.md)
 
 ## Install or build
 
