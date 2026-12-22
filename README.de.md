@@ -12,6 +12,6 @@ Version 1.8 kombiniert die Live2D-Figur R12 (21 Bewegungen, 17 Gesichtsausdrück
 
 Die Pakete für Windows x64, Linux x64 und macOS (Intel und Apple Silicon) enthalten Whisper Small zur lokalen Spracherkennung. Online-Modelle und externe Sprachausgabe benötigen Internet. Prüfe Zugriffsrechte und Dateiinhalte vor der Übermittlung.
 
-**[Testergebnisse](docs/evaluation.md)** · GAIA: 165 Aufgaben abgeschlossen, 126 automatische Treffer (76,36 %), 39 noch zu prüfen. LoCoMo: 1.315 / 1.540 (85,39 %) in der Blindbewertung. Die Ergebnisse stammen aus Projektläufen, nicht aus Tests der Installationspakete.
+**[Testergebnisse](docs/evaluation.md)** · GAIA: 147 von 165 Antworten richtig (89,09 %) nach Offline-Prüfung durch Codex. LoCoMo: 1.315 / 1.540 (85,39 %) in der Blindbewertung. Die Ergebnisse stammen aus Projektläufen, nicht aus Tests der Installationspakete.
 
 [MIT](LICENSE) · [R12 / Live2D](installer/R12-THIRD-PARTY-NOTICES.txt) · [Development](docs/engineering/development.md)

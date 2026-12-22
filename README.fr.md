@@ -12,6 +12,6 @@ La version 1.8 réunit le personnage Live2D R12 (21 mouvements, 17 expressions),
 
 Les versions Windows x64, Linux x64 et macOS (Intel et Apple Silicon) intègrent Whisper Small pour la transcription locale. Les modèles en ligne et la synthèse vocale distante nécessitent Internet. Avant de transmettre un fichier à un modèle, vérifiez son contenu et les permissions accordées.
 
-**[Évaluations](docs/evaluation.md)** · GAIA : 165 tâches terminées, 126 correspondances automatiques (76,36 %), 39 à vérifier. LoCoMo : 1 315 / 1 540 (85,39 %) en évaluation aveugle. Ces résultats ne sont pas ceux des installateurs.
+**[Évaluations](docs/evaluation.md)** · GAIA : 147 réponses correctes sur 165 (89,09 %) après vérification hors ligne par Codex. LoCoMo : 1 315 / 1 540 (85,39 %) en évaluation aveugle. Ces résultats ne sont pas ceux des installateurs.
 
 [MIT](LICENSE) · [R12 / Live2D](installer/R12-THIRD-PARTY-NOTICES.txt) · [Development](docs/engineering/development.md)

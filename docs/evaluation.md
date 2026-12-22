@@ -4,7 +4,22 @@
 
 ## GAIA validation · full V3 run
 
-The 21 December run used GPT-6.3 Astra, xhigh, temperature 0, with a separate workspace and session per question. **165 / 165 completed**, including 38 attachment cases. The visible-answer adapter matched **126 / 165 (76.36%)**. The other 39 require review. A completed task is not necessarily a correct answer.
+**147 / 165 correct after answer review (89.09%).** The V3 run started on 21 December with GPT-6.3 Astra, xhigh, temperature 0. Each question had a separate workspace and session. All 165 tasks completed, including 38 with attachments.
+
+| Difficulty | Tasks | Automatic matches | Added on review | Reviewed correct | Accuracy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Level 1 | 53 | 46 | 4 | 50 | 94.34% |
+| Level 2 | 86 | 64 | 13 | 77 | 89.53% |
+| Level 3 | 26 | 16 | 4 | 20 | 76.92% |
+| **Total** | **165** | **126** | **21** | **147** | **89.09%** |
+
+The automatic extractor matched 126 answers (76.36%). Codex reviewed the other 39 saved responses offline against the questions and references, without generating new answers. Only the stated conclusion counted, not a reference value mentioned in passing. This is a project review, not independent human grading or an official GAIA score.
+
+- **19 responses** gave the reference answer explicitly, including in link labels, sentences and formulas. In some cases the extractor picked an intermediate value. These bring the score to **145 / 165 (87.88%)**.
+- **2 equivalent answers** also counted: index 56 used another name for the same character; index 60 supplied the unrounded value and rounded as requested. Each is worth about 0.61 percentage points.
+- **18 responses** received no credit. These include different answers, a non-answer and index 147, which reduced numerical precision without a rounding instruction. All 165 tasks remain in the denominator.
+
+The [39 review decisions](../evals/gaia-v3/answer-review.json) use zero-based indices from the original run and give a reason for each decision without disclosing questions or answers.
 
 | Recorded usage | Tokens |
 | --- | ---: |
@@ -13,7 +28,7 @@ The 21 December run used GPT-6.3 Astra, xhigh, temperature 0, with a separate wo
 | Uncached input | 3,437,813 |
 | Output | 333,390 |
 
-Input cache share = sum of cached input / sum of input = **95.38%**. This is not a first-request hit rate or a monetary saving. The previous 94/122 used answer review and different models and budgets. Neither a gain nor a regression can be inferred from those two percentages.
+Input cache share = sum of cached input / sum of input = **95.38%**. This is not a first-request hit rate or a monetary saving. The previous 94/122 covered a subset with a different model and budget. Neither a gain nor a regression can be inferred from those two percentages.
 
 [Offline verification](../evals/gaia-v3/README.md) checks file identities and can replay scoring with the original authorized archive. No private prompts, credentials or answer files are distributed. The release integrates a different desktop shell; it has not rerun the benchmark.
 

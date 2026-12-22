@@ -1,0 +1,29 @@
+{
+  "job": "gaia165-v3-final-20261221",
+  "resultsSha256": "7156945ff233320fc39867412b04db4b26ec36336f83f2d6ebd1fa865556670c",
+  "reviewDate": "2026-12-22",
+  "reviewer": "Codex, offline review of saved visible answers against references; not an official GAIA score",
+  "indexBase": 0,
+  "automaticMatches": 126,
+  "total": 165,
+  "match": {
+    "typography": [5, 79],
+    "link-label": [15, 72, 130],
+    "explicit-answer-in-prose": [25, 43, 112, 118, 119, 128, 144, 163],
+    "math-notation": [90],
+    "final-not-intermediate": [109, 110, 155],
+    "exact-and-rounded": [138],
+    "full-text": [159]
+  },
+  "equivalent": {
+    "same-character-name": [56],
+    "requested-precision": [60]
+  },
+  "miss": {
+    "different-entity": [13, 141, 142],
+    "different-number": [36, 84, 86, 107, 115, 132, 140, 148, 152],
+    "different-set": [39, 66, 105, 135],
+    "no-answer": [101],
+    "unrequested-rounding": [147]
+  }
+}

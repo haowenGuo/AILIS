@@ -12,6 +12,6 @@
 
 Windows x64, Linux x64, macOS(Intel 및 Apple Silicon) 배포판은 로컬 음성 인식용 Whisper Small을 포함합니다. 온라인 모델과 원격 음성 합성에는 인터넷 연결이 필요합니다. 파일 전송 전에 내용과 접근 권한을 확인하세요.
 
-**[평가 결과](docs/evaluation.md)** · GAIA 165문항 완료, 자동 일치 126문항(76.36%), 검토 대기 39문항. LoCoMo 일반 질문 블라인드 평가 1,315 / 1,540(85.39%). 설치 패키지 자체의 평가 결과는 아닙니다.
+**[평가 결과](docs/evaluation.md)** · GAIA는 Codex가 답변 본문을 오프라인으로 검토한 결과 165문항 중 147문항 정답(89.09%). LoCoMo 일반 질문 블라인드 평가 1,315 / 1,540(85.39%). 설치 패키지 자체의 평가 결과는 아닙니다.
 
 [MIT](LICENSE) · [R12 / Live2D](installer/R12-THIRD-PARTY-NOTICES.txt) · [Development](docs/engineering/development.md)

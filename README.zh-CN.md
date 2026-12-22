@@ -27,12 +27,12 @@
 
 | 测试 | AILIS | 范围与模型 |
 | --- | ---: | --- |
-| [GAIA 验证集](docs/evaluation.zh-CN.md) | **76.36%** | GPT-6.3 Astra · xhigh，165/165 完成，126 题自动匹配，39 题待复核 |
+| [GAIA 验证集](docs/evaluation.zh-CN.md) | **89.09%** | GPT-6.3 Astra · xhigh，Codex 离线复核答复正文后，147 / 165 题答对 |
 | [LoCoMo 常规问答](docs/evaluation-locomo-20261218.zh-CN.md) | **85.39%** | GPT-6.3 Astra · xhigh，独立盲评 1,315 / 1,540 |
 | [Agents’ Last Exam](docs/evaluation-ale-20261012.md) | 49.35 / 100 | GPT-6 Luna · xhigh，98 题平均奖励，含部分得分 |
 | Terminal-Bench 2.1 | 74.71% | GPT-5.6 Luna · Max，87 道有效题中通过 65 道 |
 
-GAIA 的输入缓存命中率为 **95.38%**（71,048,685 / 74,486,498 输入 token）。这是历史 V3 运行记录，不是新版安装包实测或官方排行榜成绩。旧版的 94 / 122 是人工复核口径，不能直接对比。[查看统计方法与复算方法](evals/gaia-v3/README.md)
+GAIA 的输入缓存命中率为 **95.38%**（71,048,685 / 74,486,498 输入 token）。这是历史 V3 运行记录，不是新版安装包实测或官方排行榜成绩。旧版的 94 / 122 使用了不同的题集范围、模型和预算，不能直接对比。[查看统计方法与复算方法](evals/gaia-v3/README.md)
 
 ## 安装与开发
 

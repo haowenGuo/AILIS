@@ -12,6 +12,6 @@
 
 Windows x64、Linux x64、macOS（Intel・Apple Silicon）向けの配布版はローカル音声認識用の Whisper Small を同梱します。オンラインモデルとリモート音声合成には通信が必要です。送信前にファイルの内容と権限を確認してください。
 
-**[評価結果](docs/evaluation.md)** · GAIA は 165 問完了、自動一致 126 問（76.36%）、確認待ち 39 問。LoCoMo はブラインド評価で 1,315 / 1,540（85.39%）。配布パッケージ自体の評価ではありません。
+**[評価結果](docs/evaluation.md)** · GAIA は Codex による回答本文のオフライン確認後、165 問中 147 問正解（89.09%）。LoCoMo はブラインド評価で 1,315 / 1,540（85.39%）。配布パッケージ自体の評価ではありません。
 
 [MIT](LICENSE) · [R12 / Live2D](installer/R12-THIRD-PARTY-NOTICES.txt) · [Development](docs/engineering/development.md)
