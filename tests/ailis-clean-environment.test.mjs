@@ -105,6 +105,31 @@ test('missing executable is a startup failure with error preserved', async t => 
     assert.throws(() => f.gateway.codeModeRuntime.projectNestedToolResult('exec_command', result), /ENOENT|no-such-shell|os error 2\b/);
 });
 
+test('a slow native command is pollable through the gateway with its numeric session id', {
+    skip: !['win32', 'linux'].includes(process.platform) || process.arch !== 'x64'
+}, async t => {
+    const f = await fixture(t);
+    const cmd = process.platform === 'win32'
+        ? 'Start-Sleep -Seconds 12; Write-Output NATIVE_POLL_OK'
+        : 'sleep 2 && echo NATIVE_POLL_OK';
+    const start = await f.call('exec_command', { cmd, login: false, yield_time_ms: 250 });
+    assert.ok(start.ok, JSON.stringify(start));
+    const id = start.result.details.session_id;
+    assert.ok(Number.isSafeInteger(id) && id > 0, JSON.stringify(start));
+    let output = start.result.details.output || '';
+    for (let i = 0; i < 50; i++) {
+        const poll = await f.call('write_stdin', { session_id: id, chars: '', yield_time_ms: 1000 });
+        assert.ok(poll.ok, JSON.stringify(poll));
+        output += poll.result.details.output || '';
+        if (poll.result.details.session_id == null) {
+            assert.equal(poll.result.details.exit_code, 0);
+            assert.match(output, /NATIVE_POLL_OK/);
+            return;
+        }
+    }
+    assert.fail('native command did not complete');
+});
+
 test('real explicit shell executes in both pipe and PTY modes', async t => {
     const f = await fixture(t);
     const shell = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe') : '/bin/sh';

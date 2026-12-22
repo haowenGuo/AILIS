@@ -105,6 +105,11 @@ function loadNodePty() {
     return nodePtyLoadResult;
 }
 
+function commandSessionId(args) {
+    const value = args.session_id ?? args.sessionId ?? args.id;
+    return Number.isSafeInteger(value) && value > 0 ? String(value) : normalizeString(value);
+}
+
 function normalizeString(value, fallback = '') {
     if (typeof value !== 'string') {
         return fallback;
@@ -3247,7 +3252,7 @@ class ComputerRuntime {
     }
 
     async writeStdin(args, context) {
-        const id = normalizeString(args.session_id || args.sessionId || args.id);
+        const id = commandSessionId(args);
         const input = typeof args.chars === 'string'
             ? args.chars
             : typeof args.input === 'string'
@@ -3328,7 +3333,7 @@ class ComputerRuntime {
     }
 
     async processKill(args, context) {
-        const id = normalizeString(args.sessionId || args.id);
+        const id = commandSessionId(args);
         if (this.nativeExec?.records.has(id)) {
             const approval = approvalRequired('process_kill', args, context);
             if (approval) return approval;

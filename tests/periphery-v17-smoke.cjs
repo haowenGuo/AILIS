@@ -27,7 +27,9 @@ function childEnv(tmp) {
 }
 
 test('production main hosts editable periphery across live edits and a cold relaunch', () => {
-    const files = ['package.json', 'electron', 'shared/wake-words.json', 'dist',
+    const runtimeFiles = require('../scripts/production-closure.cjs').desktopFiles()
+        .filter(file => /^(scripts|shared|runtime)\//.test(file));
+    const files = ['package.json', 'electron', ...runtimeFiles, 'dist',
         'installer/ailis-runtime-components.json', ...['context.ts', 'main.ts', 'service.ts', 'README.md'].map(f => application + '/' + f)];
     for (const f of [...files, 'dist/chat.html', 'dist/control.html', 'dist/pet.html']) {
         assert.ok(fs.existsSync(path.join(root, f)), 'Missing release prerequisite: ' + f);

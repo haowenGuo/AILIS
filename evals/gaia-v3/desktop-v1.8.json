@@ -1,6 +1,6 @@
 {
-  "electron/ailis-computer-tool.cjs": "9b60faf8517f213c4307981af33c4ba8ff02c5ba31ee995b9df94912bf39020c",
-  "electron/ailis-filesystem-boundary.cjs": "f270a8afa1a282e5c350b359d54e5a049421ac629e5ec448b0a30c98f6a0cd79",
+  "electron/ailis-computer-tool.cjs": "51dc30b26327781f2298653ca17379cc424289fb2aa92317c9b844b8cf20e114",
+  "electron/ailis-filesystem-boundary.cjs": "1f3bdf783bea8b3dc388137e19aac082b188a1283fd951acf2079f264995d37c",
   "electron/ailis-gateway.cjs": "79a2b3e23bccc6020385b1299b760ed17c4f2c660740e08c99ccf037226b0996",
   "electron/ailis-outer-regression.cjs": "14ad1526990980a6b3377a2fc548b1642fb822a0990362be0537a7db40bf562b",
   "electron/ailis-self-update-manager.cjs": "b71509d41df26d31a20e73b695515a9468cf5bbce7aa277bf5fc0770baed27a7",

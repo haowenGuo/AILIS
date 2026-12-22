@@ -19,7 +19,7 @@ function protectedRootForPath(target, platform) {
             // macOS resolves /var/folders/.../T to /private/var/folders/.../T.
             // Exempt only children of this process's OS temp directory.
             const tmp = fs.realpathSync.native(require('node:os').tmpdir());
-            if ((/^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/.test(tmp) || tmp === '/private/tmp') &&
+            if ((/^\/private\/var\/folders\/[^/]+\/[^/]+\/T(?:\/|$)/.test(tmp) || /^\/private\/tmp(?:\/|$)/.test(tmp)) &&
                 candidate !== tmp && platform.isPathInside(tmp, candidate)) return false;
         }
         return platform.isPathInside(root, candidate);
