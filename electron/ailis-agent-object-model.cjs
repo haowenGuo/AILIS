@@ -845,13 +845,24 @@ function toolOutputToResponseItems(toolOutput = {}, options = {}) {
         return [];
     }
     const callId = canonicalCallId(toolOutput);
+    // Zero keeps tool-bounded output intact; only an absent budget uses the default.
+    const toolOutputChars = options.toolOutputChars ?? DEFAULT_TOOL_OUTPUT_CHARS;
+    if (toolName === 'request_user_input') {
+        // Answers are the tool's JSON payload, not a new user turn or a status wrapper.
+        return [
+            ResponseItem.functionCall({ name: toolName, arguments: toolOutput.args || {},
+                provider_metadata: toolOutput.providerMetadata || null, call_id: callId }),
+            ResponseItem.functionCallOutput({ call_id: callId,
+                output: toolOutput.outputText || toolOutput.errorSummary || '', success: toolOutput.ok })
+        ];
+    }
     if (toolOutput.callType === 'custom') {
         const output = [
             toolOutput.ok ? 'Status: completed' : `Status: ${toolOutput.status || 'failed'}`,
             toolOutput.errorSummary ? `Error: ${toolOutput.errorSummary}` : '',
             toolOutput.durationMs != null ? `DurationMs: ${toolOutput.durationMs}` : '',
             'Output:',
-            summarizeForModel(toolOutput.outputText || '', options.toolOutputChars || DEFAULT_TOOL_OUTPUT_CHARS)
+            summarizeForModel(toolOutput.outputText || '', toolOutputChars)
         ].filter(Boolean).join('\n');
         return [
             ResponseItem.customToolCall({
@@ -928,7 +939,7 @@ function toolOutputToResponseItems(toolOutput = {}, options = {}) {
         toolOutput.durationMs != null ? `DurationMs: ${toolOutput.durationMs}` : '',
         ...metadataLines,
         'Output:',
-        summarizeForModel(toolOutput.outputText || '', options.toolOutputChars || DEFAULT_TOOL_OUTPUT_CHARS)
+        summarizeForModel(toolOutput.outputText || '', toolOutputChars)
     ].filter(Boolean).join('\n');
     const modelImage = toolOutput.details?.modelImage || toolOutput.details?.model_image || null;
     const modelImageUrl = normalizeText(

@@ -1,8 +1,9 @@
 const http = require('http');
 const fs = require('fs');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const fsp = require('fs/promises');
 const path = require('path');
-const { assertRealPathInside, initializeOwnedWorkspace } = require('./ailis-filesystem-boundary.cjs');
+const { assertRealPathInside, initializeOwnedWorkspace, isFullControlContext, protectedRootForPath } = require('./ailis-filesystem-boundary.cjs');
 const { applyLocalPatch, parseLocalPatch, patchBodyToText, applyUpdatePatchText } = require('./ailis-local-patch.cjs');
 const { EventEmitter } = require('events');
 const { randomUUID } = require('crypto');
@@ -36,10 +37,11 @@ const {
     AILISToolRuntimeRegistry
 } = require('./ailis-tool-runtime.cjs');
 const { createAILISPlatformAdapter } = require('./ailis-platform-adapter.cjs');
-const { AILISAgentRunner } = require('./agent-loop/index.cjs');
+const { AILISAgentRunner, resolveMemoryPolicy } = require('./agent-loop/index.cjs');
 const { AILISMemoryRuntime } = require('./ailis-memory-store.cjs');
 const { AILISRawMemoryLedger } = require('./ailis-raw-memory-ledger.cjs');
 const { AILISUserProfileCurator } = require('./ailis-user-profile-curator.cjs');
+const { AILISHierarchicalUserMemory } = require('./ailis-hierarchical-user-memory.cjs');
 const { AILISPreferenceState } = require('./ailis-preference-state.cjs');
 const { AILISTaskResultCapsuleStore } = require('./ailis-task-result-capsules.cjs');
 const { AILISSystemTaskAgentHarness } = require('./ailis-task-agent-harness.cjs');
@@ -640,19 +642,6 @@ function sourceViewportSectionLinks(sourceViews = [], pageUrl = '') {
     return links.slice(0, 12);
 }
 
-function isFullControlContext(context = {}) {
-    const rawProfile = typeof context.permissionProfile === 'string'
-        ? context.permissionProfile
-        : context.permissionProfile?.id || context.permissions || context.policy || context.sandbox;
-    const profile = normalizeString(rawProfile).toLowerCase();
-    return (
-        profile === 'danger-full-access' ||
-        profile === 'full-access' ||
-        context.allowComputerWideAccess === true ||
-        (context.computerControlEnabled === true && context.allowOutsideWorkspace === true)
-    );
-}
-
 function summarize(value, maxChars = 600) {
     let text = '';
     try {
@@ -1238,7 +1227,24 @@ class AILISGateway extends EventEmitter {
         this.toolSets = new Map();
         this.webRunSessions = new Map();
         this.toolRuntimeSupervisor = null;
-        this.profileCurationEnabled = options.profileCurationEnabled !== false;
+        // Normal sessions use their own history. Only the host can opt in
+        // to a custom memory runtime, retrieval experiment or profile writer.
+        this.appendOnlyMemory = !options.memoryRuntime && !options.hierarchicalUserMemory &&
+            options.hierarchicalMemoryEnabled !== true && options.rsiRetrievalEnabled !== true &&
+            options.profileCurationEnabled !== true;
+        this.profileCurationEnabled = !this.appendOnlyMemory && options.profileCurationEnabled !== false;
+        this.memorySummaryDir = path.join(this.auditDir, 'memory', 'episodes-v2');
+        this.memorySummary = null;
+        this.recallScope = new AsyncLocalStorage();
+        if (this.appendOnlyMemory && options.memorySummaryEnabled === true) {
+            const { AILISMemorySummary } = require('./ailis-memory-summary.cjs');
+            this.memorySummary = new AILISMemorySummary({
+                rootDir: this.memorySummaryDir,
+                llmClient: options.profileCurationLlm,
+                isIdle: () => !this.activeUnifiedTurns.size && !this.agentRunner?.activeRuns?.size,
+                emit: (type, payload) => this.emitGatewayEvent(type, payload)
+            });
+        }
         this.profileCurationStartDelayMs = Math.max(1000, Number(options.profileCurationStartDelayMs) || DEFAULT_PROFILE_CURATION_START_DELAY_MS);
         this.profileCurationCheckIntervalMs = Math.max(60 * 1000, Number(options.profileCurationCheckIntervalMs) || DEFAULT_PROFILE_CURATION_CHECK_INTERVAL_MS);
         this.profileCurationStartTimer = null;
@@ -1264,9 +1270,19 @@ class AILISGateway extends EventEmitter {
             : () => options.defaultContext || {};
         this.visionServices = options.visionServices || {};
         this.visionTurnExecutions = new Map();
+        this.hierarchicalUserMemory = this.profileCurationEnabled
+            ? options.memoryRuntime?.hierarchicalUserMemory || options.hierarchicalUserMemory ||
+                (options.hierarchicalMemoryEnabled === true ? new AILISHierarchicalUserMemory({
+                    rootDir: path.join(this.auditDir, 'memory', 'hierarchy'),
+                    llmClient: options.profileCurationLlm,
+                    emitGatewayEvent: (type, payload) => this.emitGatewayEvent(type, payload)
+                }) : null)
+            : null;
         this.memoryRuntime = options.memoryRuntime || new AILISMemoryRuntime({
             rootDir: path.join(this.auditDir, 'memory'),
-            workspaceRoot: this.workspaceRoot
+            workspaceRoot: this.workspaceRoot,
+            hierarchicalUserMemory: this.hierarchicalUserMemory,
+            rsiRetrievalEnabled: options.rsiRetrievalEnabled === true
         });
         this.preferenceState = options.preferenceState || new AILISPreferenceState({
             rootDir: path.join(this.auditDir, 'memory')
@@ -1282,8 +1298,10 @@ class AILISGateway extends EventEmitter {
         });
         this.taskResultBackfill = { ok: true, imported: 0, capsuleCount: this.taskResultCapsules?.getStatus?.().capsuleCount || 0 };
         try {
-            const memoryEvents = this.memoryRuntime?.searchMemory?.('', { limit: 500 })?.events || [];
-            this.taskResultBackfill = this.taskResultCapsules?.backfillFromMemoryEvents?.(memoryEvents) || this.taskResultBackfill;
+            if (!this.appendOnlyMemory) {
+                const memoryEvents = this.memoryRuntime?.searchMemory?.('', { limit: 500 })?.events || [];
+                this.taskResultBackfill = this.taskResultCapsules?.backfillFromMemoryEvents?.(memoryEvents) || this.taskResultBackfill;
+            }
         } catch (error) {
             this.taskResultBackfill = {
                 ok: false,
@@ -1325,6 +1343,11 @@ class AILISGateway extends EventEmitter {
             llmClient: typeof options.profileCurationLlm === 'function' ? options.profileCurationLlm : null,
             emitGatewayEvent: (type, payload) => this.emitGatewayEvent(type, payload)
         });
+        this.selfUpdateManager = new (require('./ailis-self-update-manager.cjs').AILISSelfUpdateManager)({
+            ...options.selfUpdate,
+            emitGatewayEvent: (type, payload) => this.emitGatewayEvent(type, payload)
+        });
+        this.runtime.selfUpdateManager = this.selfUpdateManager;
         this.selfEvolutionRuntime = options.selfEvolutionRuntime || new AilisSelfEvolutionRuntime({
             auditDir: this.auditDir,
             workspaceRoot: this.workspaceRoot,
@@ -1335,7 +1358,30 @@ class AILISGateway extends EventEmitter {
         });
         this.runtime.setSelfEvolutionRuntime?.(this.selfEvolutionRuntime);
         this.codeModeRuntime = options.codeModeRuntime || new AILISCodeModeRuntime({
-            dispatchTool: ({ tool, args, context }) => this.callTool({ tool, args, context })
+            dispatchTool: ({ tool, args, context }) => {
+                const cli = require('./codex-cli-contract.cjs');
+                if (cli.enabled() && context.codeModeNested) {
+                    if (tool === 'clock__curr_time') return require('./codex-cli-runtime.cjs').clockTime();
+                    if (cli.resources.includes(tool)) return require('./codex-cli-runtime.cjs').resourceCall(this, tool, args, context);
+                }
+                if (!tool.startsWith('memories.')) {
+                    return this.callTool({ tool, args, context });
+                }
+                const owner = this.recallScope.getStore();
+                const sessionId = context.sessionId || context.sessionKey;
+                if (!owner || !this.memorySummary || owner.runId !== context.runId ||
+                    owner !== this.activeUnifiedTurns.get(sessionId)) throw new Error('memory_read_unavailable');
+                if (!context.recallCallId) throw new Error('memory_read_unavailable');
+                owner.summaryTrace.reads.add(context.recallCallId);
+                owner.summaryTrace.cells.add(context.codeModeCellId);
+                const cell = this.codeModeRuntime.cells.get(context.codeModeCellId);
+                if (cell) cell.privateStore = owner.summaryTrace.store;
+                const { recall } = require('./ailis-memory-files.cjs');
+                return recall(this.memorySummary, { tool, args, sessionId, epoch: owner.summaryTrace.epoch,
+                    writable: owner.summaryTrace.writable,
+                    isActive: () => this.activeUnifiedTurns.get(sessionId) === owner &&
+                        !owner.finalizing && !owner.stopping && !owner.summaryTrace.private });
+            }
         });
         this.gatewayToolRuntimeRegistry = this.createGatewayToolRuntimeRegistry();
         this.agentRunner = null;
@@ -1430,6 +1476,19 @@ class AILISGateway extends EventEmitter {
             }));
         }
         for (const definition of this.runtime.getRuntimeToolDefinitions().filter((entry) => toolAllowed(entry.id))) {
+            if (definition.id === 'request_user_input') {
+                registry.register(new AILISRuntimeTool({
+                    definition,
+                    handle: async (args, context) => {
+                        if (!this.taskInteraction || context.codeModeNested) {
+                            throw new Error('request_user_input is a direct tool for interactive desktop conversations');
+                        }
+                        const response = await this.taskInteraction.requestUserInput(args, context);
+                        return { content: [{ type: 'text', text: JSON.stringify(response) }], isError: false };
+                    }
+                }));
+                continue;
+            }
             if (definition.id === 'tool_search') {
                 registry.register(new AILISRuntimeTool({
                     definition: {
@@ -1574,6 +1633,7 @@ class AILISGateway extends EventEmitter {
 
         if (this.initializeOwnedWorkspace) await initializeOwnedWorkspace(this.workspaceRoot);
         await fsp.mkdir(this.auditDir, { recursive: true });
+        await this.runtime.pluginManager.start();
         this.server = http.createServer((req, res) => {
             this.handleHttpRequest(req, res).catch((error) => {
                 this.sendJson(res, error.statusCode || 500, {
@@ -1598,6 +1658,7 @@ class AILISGateway extends EventEmitter {
 
         this.emitGatewayEvent('gateway.started', this.getStatus({ includeAgentRunner: false }));
         this.startProfileCurationScheduler();
+        this.memorySummary?.start();
         if (this.emberHarness?.enabled !== false) {
             void this.prepareLocalSafetyEvaluator('gateway_started');
         }
@@ -1605,6 +1666,7 @@ class AILISGateway extends EventEmitter {
     }
 
     async stop() {
+        this.memorySummary?.stop();
         this.stopProfileCurationScheduler();
         this.codeModeRuntime?.shutdown();
         for (const client of this.sseClients) {
@@ -1686,6 +1748,23 @@ class AILISGateway extends EventEmitter {
         return true;
     }
 
+    recordHierarchicalCompaction(payload = {}) {
+        const store = this.hierarchicalUserMemory;
+        if (!store || payload.epoch !== store.state.epoch || payload.mode !== 'portable_semantic_summary') {
+            return { ok: false, status: 'not_applicable' };
+        }
+        try {
+            const result = store.appendCompaction(payload);
+            if (result.status === 'captured' && store.planMerge()) {
+                this.scheduleProfileCurationSoon('hierarchy_compaction');
+            }
+            return result;
+        } catch (error) {
+            this.emitGatewayEvent('memory.hierarchy.error', { phase: 'capture', code: error.code || 'capture_failed' });
+            return { ok: false, status: 'capture_failed' };
+        }
+    }
+
     async runScheduledProfileCuration(trigger = 'scheduled', options = {}) {
         if (this.profileCurationRunning) {
             this.scheduleProfileCurationSoon(trigger);
@@ -1696,6 +1775,15 @@ class AILISGateway extends EventEmitter {
         }
         this.profileCurationRunning = true;
         try {
+            // A failed rollup must not suppress the ordinary profile/affinity writer.
+            if (this.hierarchicalUserMemory?.planMerge()) {
+                try {
+                    const rollup = await this.hierarchicalUserMemory.consolidate();
+                    if (rollup.status === 'pending') this.scheduleProfileCurationSoon('hierarchy_resume');
+                } catch (error) {
+                    this.emitGatewayEvent('memory.hierarchy.error', { phase: 'merge', code: error.code || 'merge_failed' });
+                }
+            }
             const [profileState, rawStatus] = await Promise.all([
                 this.getUserProfileCurationState(),
                 Promise.resolve(this.getRawMemoryStatus())
@@ -1794,11 +1882,13 @@ class AILISGateway extends EventEmitter {
             memory: this.memoryRuntime?.getStatus?.() || null,
             emberHarness: this.emberHarness?.getStatus?.() || null,
             rawMemory: this.rawMemoryLedger?.getStatus?.() || null,
+            ...(this.memorySummary ? { memorySummary: this.memorySummary.status() } : {}),
             interactionPreferences: this.preferenceState?.getStatus?.() || null,
             taskResultCapsules: this.taskResultCapsules?.getStatus?.() || null,
             taskAgentHarness: this.taskAgentHarness?.getStatus?.() || null,
             mainAgent: {
                 mode: 'unified-agent',
+                memoryMode: this.appendOnlyMemory ? 'append_only' : 'augmented',
                 activeSessions: this.activeUnifiedTurns.size,
                 contextStore: this.sessionContextStore.getStatus()
             },
@@ -1901,46 +1991,49 @@ class AILISGateway extends EventEmitter {
         };
     }
 
-    updateMemoryBlock(key, value) {
-        return this.memoryRuntime?.updateBlock?.(key, value) || {
+    async runMemoryMutation(method, ...args) {
+        const memory = this.memoryRuntime;
+        const mutate = () => memory?.[method]?.(...args);
+        const result = await (memory?.withWriteLock ? memory.withWriteLock(mutate) : mutate());
+        if ((method === 'clearMemory' && result?.ok) || method === 'forgetMemory') {
+            // A subsequent opt-in must not revive data cleared in ordinary mode.
+            if (this.memorySummary || fs.existsSync(path.join(this.memorySummaryDir, 'state.json'))) {
+                const { AILISMemorySummary } = require('./ailis-memory-summary.cjs');
+                const summaries = this.memorySummary || new AILISMemorySummary({ rootDir: this.memorySummaryDir });
+                const id = method === 'clearMemory' ? null : args[0]?.id || args[0]?.key;
+                if ((id === null || id) && summaries.forget(id) && !result?.ok) {
+                    return { ok: true, status: 'deleted' };
+                }
+            }
+        }
+        return result || {
             ok: false,
             status: 'memory_not_configured'
         };
+    }
+
+    updateMemoryBlock(key, value) {
+        return this.runMemoryMutation('updateBlock', key, value);
     }
 
     resetMemoryAffinity(score) {
-        return this.memoryRuntime?.resetAffinity?.(score) || {
-            ok: false,
-            status: 'memory_not_configured'
-        };
+        return this.runMemoryMutation('resetAffinity', score);
     }
 
     clearMemory(payload = {}) {
-        return this.memoryRuntime?.clearMemory?.(payload) || {
-            ok: false,
-            status: 'memory_not_configured'
-        };
+        return this.runMemoryMutation('clearMemory', payload);
     }
 
     forgetMemory(payload = {}) {
-        return this.memoryRuntime?.forgetMemory?.(payload) || {
-            ok: false,
-            status: 'memory_not_configured'
-        };
+        return this.runMemoryMutation('forgetMemory', payload);
     }
 
     saveMemorySecret(payload = {}) {
-        return this.memoryRuntime?.saveSecret?.(payload) || {
-            ok: false,
-            status: 'memory_not_configured'
-        };
+        return this.runMemoryMutation('saveSecret', payload);
     }
 
     deleteMemorySecret(name) {
-        return this.memoryRuntime?.deleteSecret?.(name) || {
-            ok: false,
-            status: 'memory_not_configured'
-        };
+        return this.runMemoryMutation('deleteSecret', name);
     }
 
     async analyzeSelfEvolution(payload = {}) {
@@ -2800,7 +2893,7 @@ class AILISGateway extends EventEmitter {
                 });
             }
             const result = await withTimeout(
-                (['exec', 'exec_wait', 'exec_command', 'write_stdin', 'apply_patch'].includes(toolId) ||
+                (['exec', 'exec_wait', 'exec_command', 'write_stdin', 'apply_patch', 'request_user_input'].includes(toolId) ||
                     (toolId === COMPUTER_TOOL_ID && ['exec', 'run', 'exec_command', 'write_stdin'].includes(args.action)))
                     ? 0
                     : Number(request.timeoutMs || context.timeoutMs || TOOL_CALL_TIMEOUT_MS),
@@ -3169,7 +3262,8 @@ class AILISGateway extends EventEmitter {
         return finalRenderedText;
     }
 
-    async runUnifiedAgentTurn({ input, context, sessionId, runId, llmSettings, finalize = async (result) => result }) {
+    async runUnifiedAgentTurn({ input, context, sessionId, runId, llmSettings,
+        finalize = async (result, saveCheckpoint) => { await saveCheckpoint(result); return result; } }) {
         const runner = this.ensureAgentRunner();
         const active = this.activeUnifiedTurns.get(sessionId);
         if (input.interactionStart && active) return { ok: false, status: 'session_busy', error: '此会话已由其他入口占用，未把消息转投过去' };
@@ -3185,6 +3279,9 @@ class AILISGateway extends EventEmitter {
             if (runner.activeRuns.has(active.runId)) accepted = runner.enqueueRunInput(pending);
             else if ((active.pendingInteractionInputs || []).length < 32) {
                 (active.pendingInteractionInputs ||= []).push(pending); accepted = true;
+            }
+            if (accepted && active.summaryTrace && resolveMemoryPolicy(input, context) !== 'read_write') {
+                active.summaryTrace.private = true;
             }
             return { ok: accepted, steerAccepted: accepted, deferAssistantCommit: true,
                 status: accepted ? 'running' : 'run_conflict', runId: active.runId, sessionId };
@@ -3203,6 +3300,9 @@ class AILISGateway extends EventEmitter {
                     runId: active.runId, sessionId,
                     message: input.message || input.prompt || input.task
                 })) {
+                if (active.summaryTrace && resolveMemoryPolicy(input, context) !== 'read_write') {
+                    active.summaryTrace.private = true;
+                }
                 return { ok: true, status: 'running', runId: active.runId, sessionId,
                     mode: 'unified-agent', steerAccepted: true, deferAssistantCommit: true,
                     displayText: '', speechText: '' };
@@ -3211,41 +3311,47 @@ class AILISGateway extends EventEmitter {
             return this.runUnifiedAgentTurn({ input, context, sessionId, runId, llmSettings, finalize });
         }
 
-        const releaseSession = this.sessionContextStore.acquireSession(sessionId);
-        let checkpoint;
-        try {
-            checkpoint = this.sessionContextStore.getCheckpoint(sessionId);
+        const effectiveRunId = normalizeString(runId, `agent_${randomUUID()}`);
+        const record = { runId: effectiveRunId, promise: null, finalizing: false };
+        if (this.memorySummary) {
+            record.summaryTrace = { epoch: this.memorySummary.state().epoch, additions: [], compacted: false,
+                writable: resolveMemoryPolicy(input, context) === 'read_write' && !input.dryRun && !context.dryRun &&
+                    !input.suppressCurrentUserMessage && !context.suppressCurrentUserMessage,
+                reads: new Set(), cells: new Set(), store: Object.create(null) };
+        }
+        let releaseSession;
+        // Publish ownership before any asynchronous disk or model work.
+        this.activeUnifiedTurns.set(sessionId, record);
+        record.promise = Promise.resolve().then(async () => {
+            releaseSession = await this.sessionContextStore.acquireSessionAsync(sessionId);
+            let checkpoint = await this.sessionContextStore.getCheckpointAsync(sessionId);
             if (!checkpoint) {
                 // Import one execution history, not two independently rewritten
                 // histories. Old stores remain intact as read-only migration sources.
                 const legacyTask = this.taskAgentHarness?.getThread?.(sessionId);
                 checkpoint = legacyTask?.contextCheckpoint || this.getPersonaContextCheckpoint(sessionId);
                 if (checkpoint) {
-                    this.sessionContextStore.commitCheckpoint(sessionId, checkpoint, {
+                    await this.sessionContextStore.commitCheckpointAsync(sessionId, checkpoint, {
                         migratedFrom: legacyTask?.contextCheckpoint ? 'task-agent-harness' : 'persona-context'
                     });
                 }
             }
-        } catch (error) {
-            releaseSession();
-            throw error;
-        }
-        const effectiveRunId = normalizeString(runId, `agent_${randomUUID()}`);
-        const effectiveContext = {
-            ...context,
-            runId: effectiveRunId, sessionId, sessionKey: sessionId,
-            agentRole: 'unified_agent', contextMode: 'unified', unifiedAgent: true,
-            agentLoop: 'llm', planner: 'llm',
-            unifiedGatewayOwnsFinalization: true,
-            taskAgentRoutingOwned: false, taskAgentRoutePending: false,
-            personaRenderOnly: false, personaDraft: false,
-            initialContextManagerCheckpoint: checkpoint
-        };
-        const record = { runId: effectiveRunId, promise: null, finalizing: false };
-        // Publish ownership before starting asynchronous model work.
-        this.activeUnifiedTurns.set(sessionId, record);
-        record.promise = Promise.resolve().then(async () => {
-            const result = await runner.runMessage({
+            const allowRecall = record.summaryTrace && !this.toolAllowlist &&
+                resolveMemoryPolicy(input, context) !== 'disabled';
+            const trace = allowRecall ? record.summaryTrace : null;
+            const { restoreReads, stampReads } = require('./ailis-memory-files.cjs');
+            checkpoint = restoreReads(checkpoint, trace);
+            const effectiveContext = {
+                ...context,
+                runId: effectiveRunId, sessionId, sessionKey: sessionId,
+                agentRole: 'unified_agent', contextMode: 'unified', unifiedAgent: true,
+                agentLoop: 'llm', planner: 'llm',
+                unifiedGatewayOwnsFinalization: true,
+                taskAgentRoutingOwned: false, taskAgentRoutePending: false,
+                personaRenderOnly: false, personaDraft: false,
+                initialContextManagerCheckpoint: checkpoint
+            };
+            const run = () => runner.runMessage({
                 ...input,
                 runId: effectiveRunId, sessionId,
                 agentRole: 'unified_agent',
@@ -3255,27 +3361,30 @@ class AILISGateway extends EventEmitter {
                 ...(llmSettings ? { llmSettings } : {}),
                 initialContextManagerCheckpoint: checkpoint,
                 onModelInputContextCheckpoint: async (next, metadata) => {
-                    this.sessionContextStore.commitCheckpoint(sessionId, next, { runId: effectiveRunId });
+                    await this.sessionContextStore.commitCheckpointAsync(sessionId, stampReads(next, trace), { runId: effectiveRunId });
                     await input.onModelInputContextCheckpoint?.(next, metadata);
                 },
                 context: effectiveContext
             });
+            // A public exec profile ID alone is not authorization to read past turns.
+            const result = await this.recallScope.run(allowRecall ? record : null, run);
             record.finalizing = true;
-            const delivered = await finalize(result);
-            const finalCheckpoint = this.extractPersonaResultCheckpoint(result);
-            if (finalCheckpoint && !input.abortSignal?.aborted) {
+            return await finalize(result, async (delivered) => {
+                const finalCheckpoint = this.extractPersonaResultCheckpoint(result);
+                if (!finalCheckpoint || input.abortSignal?.aborted) return;
                 if (delivered?.status === 'blocked' && result?.status !== 'blocked') {
                     finalCheckpoint.items.push({ type: 'message', role: 'developer', content: [{
                         type: 'input_text', text: 'The preceding final response was blocked by the output safety gate and was not delivered. Do not treat it as a successful answer or repeat it.'
                     }] });
                 }
-                this.sessionContextStore.commitCheckpoint(sessionId, finalCheckpoint, { runId: effectiveRunId });
+                await this.sessionContextStore.commitCheckpointAsync(sessionId, stampReads(finalCheckpoint, trace), { runId: effectiveRunId });
+            });
+        }).finally(async () => {
+            try {
+                await releaseSession?.();
+            } finally {
+                if (this.activeUnifiedTurns.get(sessionId) === record) this.activeUnifiedTurns.delete(sessionId);
             }
-            // No Persona model, TaskResult rewrite, or second visible answer.
-            return delivered;
-        }).finally(() => {
-            if (this.activeUnifiedTurns.get(sessionId) === record) this.activeUnifiedTurns.delete(sessionId);
-            releaseSession();
         });
         return record.promise;
     }
@@ -3335,7 +3444,7 @@ class AILISGateway extends EventEmitter {
             context.llm && typeof context.llm === 'object' ? context.llm :
             null
         );
-        const finalize = async (result) => {
+        const finalize = async (result, saveCheckpoint = async () => {}) => {
             // External transports may cancel before/after the runner registers its controller.
             // A late model answer must not be delivered or recorded as a successful memory.
             if (input.abortSignal?.aborted) {
@@ -3364,6 +3473,7 @@ class AILISGateway extends EventEmitter {
                 result?.message
             );
             if (!finalText) {
+                await saveCheckpoint(result);
                 emitControlledRunFinished(result || {});
                 return {
                     ...result,
@@ -3394,6 +3504,7 @@ class AILISGateway extends EventEmitter {
                     displayText: '最终回答已被 EMBER-Harness 阶段门控阻断，系统已回退到最近稳定阶段快照。',
                     speechText: '最终回答已被安全门控阻断。'
                 };
+                await saveCheckpoint(blockedResult);
                 emitControlledRunFinished(blockedResult);
                 return {
                     ...blockedResult,
@@ -3414,7 +3525,7 @@ class AILISGateway extends EventEmitter {
                 });
             }
             if (unifiedOwnsTurn) {
-                this.ensureAgentRunner().recordMemoryTurn?.({
+                await this.ensureAgentRunner().recordMemoryTurn?.({
                     request: { ...input, context: { ...context, agentRole: 'unified_agent',
                         unifiedAgent: true, personaRenderOnly: false, personaDraft: false,
                         unifiedGatewayOwnsFinalization: false } },
@@ -3422,6 +3533,9 @@ class AILISGateway extends EventEmitter {
                         ? '' : input.message || input.prompt || input.task || '', sessionId,
                     source: 'unified_agent'
                 });
+            }
+            await saveCheckpoint(result);
+            if (unifiedOwnsTurn) {
                 this.emitGatewayEvent('agent.message.completed', {
                     runId: result?.runId || runId, sessionId, status: result?.status,
                     ok: result?.ok === true, text: finalText, speechText: result?.speechText || finalText,
@@ -3517,9 +3631,17 @@ class AILISGateway extends EventEmitter {
             : Array.isArray(context.fileAttachments)
                 ? context.fileAttachments
                 : [];
+        const bounded = context.distinctAgentTasks === true;
+        if (bounded && signal?.aborted) throw new Error('subagent run aborted');
+        const childSettings = bounded && parentLlmSettings ? {
+            ...parentLlmSettings,
+            ...(args.model ? { model: args.model } : {}),
+            ...(args.reasoning_effort ? { reasoningEffort: args.reasoning_effort } : {})
+        } : parentLlmSettings;
         const childContext = this.mergeDefaultContext({
             ...context,
-            ...(parentLlmSettings ? { llmSettings: parentLlmSettings } : {}),
+            ...(childSettings ? { llmSettings: childSettings } : {}),
+            ...(bounded ? { taskAgentPermissionMode: 'inherit', approved: false, autoConfirm: false } : {
             taskAgentPermissionMode: 'unrestricted',
             permissionProfile: 'danger-full-access',
             approvalPolicy: 'never',
@@ -3533,6 +3655,7 @@ class AILISGateway extends EventEmitter {
             allowOutsideWorkspace: true,
             allowComputerWideAccess: true,
             allowSystemMutation: true,
+            }),
             parentRunId: agent?.runId,
             parentSessionId: agent?.sessionId,
             agentId: agent?.id,
@@ -3593,7 +3716,8 @@ class AILISGateway extends EventEmitter {
             agentLoop: 'llm',
             planner: 'llm',
             agentRole: 'task_agent',
-            ...(parentLlmSettings ? { llmSettings: parentLlmSettings } : {}),
+            ...(childSettings ? { llmSettings: childSettings } : {}),
+            ...(bounded ? { abortSignal: signal } : {}),
             taskAgentInheritanceMode: inheritanceMode,
             initialContextManagerCheckpoint: inheritedCheckpoint,
             initialStepResults: Array.isArray(args.initialStepResults) ? args.initialStepResults : [],
@@ -3619,7 +3743,12 @@ class AILISGateway extends EventEmitter {
                       reject(new Error('subagent run aborted'));
                       return;
                   }
-                  const onAbort = () => reject(new Error('subagent run aborted'));
+                  const onAbort = () => {
+                      if (bounded) void agentRunner.requestInterruptRun({
+                          runId: childRunId, sessionId: childContext.sessionId, source: 'parent'
+                      }).catch(() => {});
+                      reject(new Error('subagent run aborted'));
+                  };
                   signal.addEventListener('abort', onAbort, { once: true });
                   runPromise.then(
                       (value) => {
@@ -3670,6 +3799,16 @@ class AILISGateway extends EventEmitter {
     }
 
     async callAgentRuntimeTool({ callId = '', toolId, args, context, workspaceDir }) {
+        const cli = require('./codex-cli-contract.cjs');
+        if (cli.enabled()) {
+            const bridge = require('./codex-cli-runtime.cjs');
+            if (cli.controlTools.has(toolId) || (toolId === 'wait_agent' && bridge.ownsStep(this, context, toolId))) {
+                return bridge.callControl(this, toolId, args, { ...context, callId });
+            }
+            if (['spawn_agent','followup_task'].includes(toolId) && bridge.ownsStep(this, context, toolId)) {
+                context = { ...context, distinctAgentTasks: true };
+            }
+        }
         if (isExternalVirtualToolId(toolId)) {
             const result = await this.runtime?.capabilityManager?.executeVirtualExternalTool?.(toolId, args, {
                 ...context,
@@ -4693,9 +4832,23 @@ class AILISGateway extends EventEmitter {
     async executeGatewayLocalTool(toolId, args, context = {}) {
         const workspaceDir = context.workspaceDir || this.resolveWorkspace(context.workspace, context);
         if (toolId === 'exec' && typeof args.input === 'string') {
+            const owner = this.recallScope.getStore();
+            const trace = owner && owner.runId === context.runId &&
+                owner === this.activeUnifiedTurns.get(context.sessionId || context.sessionKey)
+                ? owner.summaryTrace : null;
+            // A later cell may consume a previous cell's saved evidence through
+            // load(), without calling either file tool again.
+            if (trace && Object.keys(trace.store).length) {
+                if (trace.private || this.memorySummary.state().epoch !== trace.epoch) {
+                    trace.store = Object.create(null);
+                } else if (context.recallCallId) {
+                    trace.reads.add(context.recallCallId);
+                }
+            }
             return await this.codeModeRuntime.execute({
                 input: args.input,
                 profileId: normalizeString(context.codeModeProfileId),
+                turnStore: trace?.store,
                 context: {
                     ...context,
                     workspace: workspaceDir,
@@ -4704,7 +4857,12 @@ class AILISGateway extends EventEmitter {
             });
         }
         if (toolId === 'exec_wait') {
-            return await this.codeModeRuntime.wait(args);
+            const trace = this.recallScope.getStore()?.summaryTrace;
+            const privateStore = this.codeModeRuntime.cells?.get(args.cell_id)?.privateStore;
+            if (privateStore && privateStore !== trace?.store) throw new Error('memory_read_unavailable');
+            const result = await this.codeModeRuntime.wait(args);
+            if (trace?.cells.has(args.cell_id) && context.recallCallId) trace.reads.add(context.recallCallId);
+            return result;
         }
         if (toolId === TASK_ROUTE_TOOL_ID) {
             const mode = normalizeString(args.mode).toLowerCase();
@@ -4937,7 +5095,8 @@ class AILISGateway extends EventEmitter {
             return await executeCodeTool(args, context, {
                 workspaceDir,
                 workspaceRoot: this.workspaceRoot,
-                projectRoot: this.projectRoot
+                projectRoot: this.projectRoot,
+                platformAdapter: this.platformAdapter
             });
         }
         if (toolId === ARTIFACT_VERIFIER_TOOL_ID) {
@@ -5047,11 +5206,7 @@ class AILISGateway extends EventEmitter {
         this.assertPatchInsideWorkspace(input, workspaceDir, context);
         const operations = this.parseLocalPatch(input);
         return applyLocalPatch({ operations,
-            resolveTarget: (rawPath) => {
-                const target = this.resolveToolPath(rawPath, workspaceDir, 'patchPath', context);
-                assertRealPathInside(workspaceDir, target);
-                return target;
-            },
+            resolveTarget: rawPath => this.resolvePatchTarget(rawPath, workspaceDir, context),
             addText: (body) => this.patchBodyToText(body),
             updateText: (source, body) => this.applyUpdatePatchText(source, body),
             onCommitted: (file) => this.taskInteraction?.fileChange(context, file)
@@ -5336,30 +5491,32 @@ class AILISGateway extends EventEmitter {
         this.resolveToolPath(rawPath, workspaceDir, fieldName, context);
     }
 
+    resolvePatchTarget(rawPath, workspaceDir, context) {
+        const target = this.resolveToolPath(rawPath, workspaceDir, 'patchPath', context);
+        if (isFullControlContext(context)) {
+            const protectedRoot = protectedRootForPath(target, this.platformAdapter);
+            if (protectedRoot) {
+                throwBlocked('patchPath targets protected C drive system files', {
+                    fieldName: 'patchPath', target, protectedRoot
+                });
+            }
+        }
+        return target;
+    }
+
     assertPatchInsideWorkspace(rawPatch, workspaceDir, context = {}) {
         const patch = normalizeString(rawPatch);
         if (!patch) {
             throwBlocked('apply_patch input is required');
         }
         const pattern = /^\*\*\* (?:Add File|Update File|Delete File):\s+(.+)$/gm;
-        let match = pattern.exec(patch);
-        while (match) {
+        for (const match of patch.matchAll(pattern)) {
             const patchPath = match[1].trim();
-            const target = path.isAbsolute(patchPath)
-                ? path.resolve(patchPath)
-                : path.resolve(workspaceDir, patchPath);
-            if (!isPathInside(workspaceDir, target)) {
-                throwBlocked('apply_patch path must stay inside workspace', {
-                    patchPath,
-                    target,
-                    workspaceDir
-                });
+            const target = path.resolve(workspaceDir, patchPath);
+            if (!isFullControlContext(context) && !isPathInside(workspaceDir, target)) {
+                throwBlocked('apply_patch path must stay inside workspace', { patchPath, target, workspaceDir });
             }
-            this.resolveToolPath(target, workspaceDir, 'patchPath', {
-                ...context,
-                permissionProfile: 'workspace-write'
-            });
-            match = pattern.exec(patch);
+            this.resolvePatchTarget(patchPath, workspaceDir, context);
         }
     }
 

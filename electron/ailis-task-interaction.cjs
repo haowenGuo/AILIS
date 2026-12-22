@@ -6,6 +6,8 @@ const { createHash, randomUUID } = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const { AILISSessionContextStore } = require('./ailis-session-context-store.cjs');
 const { lineDiff } = require('./ailis-task-file-diff.cjs');
+const { validateToolContract } = require('./ailis-tool-contracts.cjs');
+const { validateAnswers } = require('./ailis-request-user-input.cjs');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const copy = value => JSON.parse(JSON.stringify(value));
 const LIVE = new Set(['starting', 'running', 'stopping']);
@@ -21,6 +23,7 @@ class AILISTaskInteraction extends EventEmitter {
         this.getLegacyHistory = getLegacyHistory;
         this.sessions = new Map();
         this.active = new Map();
+        this.pendingUserInputs = new Map();
         this.serial = new Map();
         this.storageErrors = new Map();
         this.locks = new AILISSessionContextStore({ rootDir: path.join(this.root, 'owners') });
@@ -58,6 +61,10 @@ class AILISTaskInteraction extends EventEmitter {
                 } });
             }
             for (const run of state.runs.filter(run => LIVE.has(run.status))) {
+                for (const item of run.items.filter(item => item.kind === 'request_user_input' && item.status === 'pending')) {
+                    this.record(sessionId, { type: 'item', runId: run.id,
+                        item: { id: item.id, status: 'interrupted', resolvedAt: Date.now() } });
+                }
                 this.record(sessionId, { type: 'run.patch', runId: run.id,
                     patch: { status: 'unknown', endedAt: Date.now(), error: '宿主已重启，无法确认旧任务是否退出。未处理的追加没有自动重放。' } });
             }
@@ -196,6 +203,9 @@ class AILISTaskInteraction extends EventEmitter {
             const proactive = input.kind === 'proactive';
             if (proactive && (active || expectedRunId)) return fail('session_busy', '用户任务正在执行，本次主动搭话已跳过');
             if (active && (active.id !== expectedRunId || active.stopping)) return fail('run_conflict', '任务状态已改变，草稿已保留，请刷新后重试');
+            if (active && [...this.pendingUserInputs.values()].some(pending => pending.run === active && !pending.asynchronous)) {
+                return fail('user_input_required', '请先在问题下方回答或取消；当前输入已保留');
+            }
             if (active && attachments.length) return fail('attachments_while_running', '运行中仅支持追加文字；附件和草稿已保留');
             let savedAttachments;
             try { savedAttachments = attachments.map(a => this.persistAttachment(a)); }
@@ -215,6 +225,7 @@ class AILISTaskInteraction extends EventEmitter {
                 modelImageAttachments: attachments.filter(a => /^data:image\//.test(a.dataUrl || '')).map(a => ({ image_url: a.dataUrl, detail: 'original' })),
                 agentLoop: 'llm', directToolExecutor: true,
                 context: { workspace: this.gateway.workspaceRoot, runtimeKind: 'desktop', agentLoop: 'llm',
+                    userInputEnabled: !proactive,
                     directToolExecutor: true, agentRole: 'unified_agent', unifiedAgent: true, taskAgentRoutingOwned: false },
                 llmSettings: this.getSettings() };
             if (proactive) {
@@ -262,6 +273,9 @@ class AILISTaskInteraction extends EventEmitter {
                 for (const item of this.load(sessionId).runs.find(run => run.id === id).items.filter(item => item.kind === 'user' && ['queued', 'accepted'].includes(item.status))) {
                     this.record(sessionId, { type: 'item', runId: id, item: { id: item.id, status: 'unprocessed' } });
                 }
+                for (const pending of this.pendingUserInputs.values()) {
+                    if (pending.run === running && pending.asynchronous) pending.finish(null, 'cancelled');
+                }
                 this.active.delete(sessionId);
                 this.record(sessionId, { type: 'run.patch', runId: id, patch: { status, endedAt: Date.now(),
                     error: status === 'unknown' ? '无法确认本任务的命令进程已经退出，请人工检查。' : status === 'failed' ? result?.error?.message || result?.error || finalText || `执行未完成：${result?.status || 'unknown'}` : '' } });
@@ -283,6 +297,84 @@ class AILISTaskInteraction extends EventEmitter {
         const final = run?.items.find(item => item.kind === 'assistant' && item.status === 'final');
         return { ok: run?.status === 'completed', status: run?.status, text: final?.text || '', displayText: final?.text || '',
             model: run?.model || '', hostOwned: true, error: run?.error || '' };
+    }
+
+    requestUserInput(args, context = {}, { asynchronous = false } = {}) {
+        const sessionId = context.sessionId || context.sessionKey;
+        const run = this.active.get(sessionId);
+        if (!run || run.id !== context.runId || run.stopping || this.disposed) {
+            throw new Error('request_user_input requires an active interactive desktop task');
+        }
+        // The async adapter has already validated its own schema (free text is legal).
+        const validation = asynchronous ? { ok: true } : validateToolContract('request_user_input', args);
+        if (!validation.ok) throw new Error(validation.errors.join('; '));
+        // Keep the question distinct from the tool telemetry item with the same callId.
+        const id = `request_user_input:${context.callId}`;
+        if (!context.callId || this.pendingUserInputs.has(id)) throw new Error('request_user_input requires a unique call id');
+        const questions = copy(args.questions);
+        // The answer is journaled before waking the original tool call. A renderer
+        // reload only reads this journal; it never replays the task or the tool.
+        return new Promise((resolve, reject) => {
+            const signals = [...new Set([run.controller.signal, this.gateway.agentRunner?.getRunAbortSignal?.(run.id)].filter(Boolean))];
+            let settled = false;
+            const finish = (response, status = 'answered') => {
+                if (settled) return;
+                settled = true;
+                this.pendingUserInputs.delete(id);
+                signals.forEach(signal => signal.removeEventListener('abort', abort));
+                try {
+                    this.record(sessionId, { type: 'item', runId: run.id, item: {
+                        id, status, resolvedAt: Date.now(), ...(response ? { response } : {})
+                    } });
+                } catch (error) { reject(error); return; }
+                if (response) resolve(response);
+                else reject(new Error('request_user_input was cancelled before receiving a response'));
+            };
+            const abort = () => finish(null, 'cancelled');
+            this.pendingUserInputs.set(id, { run, questions, finish, asynchronous });
+            signals.forEach(signal => signal.addEventListener('abort', abort, { once: true }));
+            try {
+                this.flush(run);
+                this.record(sessionId, { type: 'item', runId: run.id, item: {
+                    id, callId: context.callId, kind: 'request_user_input', questions, status: 'pending', createdAt: Date.now(),
+                    ...(asynchronous ? { asynchronous: true } : {})
+                } });
+                if (signals.some(signal => signal.aborted)) abort();
+            } catch (error) {
+                settled = true;
+                this.pendingUserInputs.delete(id);
+                signals.forEach(signal => signal.removeEventListener('abort', abort));
+                reject(error);
+            }
+        });
+    }
+
+    answerUserInput({ sessionId, runId, itemId, answers, cancel = false } = {}) {
+        return this.exclusive(sessionId, () => {
+            if (this.storageErrors.has(sessionId)) return fail('storage_error', this.storageErrors.get(sessionId));
+            const item = this.load(sessionId).runs.find(run => run.id === runId)?.items
+                .find(item => item.id === itemId && item.kind === 'request_user_input');
+            if (!item) return fail('request_conflict', '此问题不属于当前任务');
+            const response = cancel ? null : { answers };
+            if (!cancel && !validateAnswers(item.questions, answers)) return fail('invalid_answers', '请回答每个问题');
+            // Lost IPC responses may be retried, but a second, different answer
+            // must never resume the loop again or overwrite the recorded answer.
+            if ((item.status === 'answered' && !cancel && JSON.stringify(item.response) === JSON.stringify(response)) ||
+                (item.status === 'cancelled' && cancel)) return { ok: true };
+            const pending = this.pendingUserInputs.get(itemId);
+            if (!pending || pending.run !== this.active.get(sessionId) || pending.run.id !== runId || pending.run.stopping) {
+                return fail('request_conflict', '问题已结束或任务已中断，请刷新后查看');
+            }
+            if (pending.asynchronous && response) {
+                const message = item.questions.map(q => q.question + '：' + answers[q.id].answers.join('、')).join('\n');
+                if (!this.gateway.agentRunner.enqueueRunInput({ runId, sessionId, message, clientMessageId: itemId })) {
+                    return fail('request_conflict', '本轮已停止接收消息，请在对话框中重新发送');
+                }
+            }
+            pending.finish(response ? copy(response) : null, cancel ? 'cancelled' : 'answered');
+            return this.storageErrors.has(sessionId)
+                ? fail('storage_error', this.storageErrors.get(sessionId)) : { ok: true };
+        });
     }
 
     stop({ sessionId, expectedRunId }) {
@@ -314,6 +406,12 @@ class AILISTaskInteraction extends EventEmitter {
         const run = [...this.active.values()].find(run => run.id === payload.runId);
         if (!run) return;
         const record = body => this.record(run.sessionId, { runId: run.id, ...body });
+        if (type === 'self_evolution.change' && payload.change?.id) record({ type: 'item', item: {
+            id: `self-change:${payload.change.id}`, kind: 'self_change', change: payload.change
+        } });
+        if (type === 'self_evolution.rollback_requested') record({ type: 'item', item: {
+            id: `${run.id}:self-rollback`, kind: 'self_rollback', available: payload.available === true
+        } });
         if (type === 'agent.run.started') {
             if (run.stopping) { void this.gateway.interruptAgentRun({ runId: run.id, sessionId: run.sessionId }); return; }
             record({ type: 'run.patch', patch: { status: 'running' } });
@@ -498,6 +596,7 @@ class AILISTaskInteraction extends EventEmitter {
     dispose() {
         if (this.disposed) return;
         this.disposed = true;
+        for (const pending of [...this.pendingUserInputs.values()]) pending.run.controller.abort('host_disposed');
         this.gateway.off('event', this.listener);
         for (const run of this.active.values()) clearTimeout(run.timer);
         for (const state of this.sessions.values()) state.release();

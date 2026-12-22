@@ -79,6 +79,64 @@ test('toolOutputToModelInputItems preserves custom apply_patch call pairing', ()
     assert.equal(Object.hasOwn(wireItems[1], 'name'), false);
 });
 
+for (const [tool, callType, outputType] of [
+    ['exec', 'custom', 'custom_tool_call_output'],
+    ['exec_command', 'function', 'function_call_output']
+]) {
+    test(`${tool} preserves tool-bounded long output through context and wire conversion`, () => {
+        const text = `HEAD\n${'a'.repeat(20000)}\nMIDDLE_EVIDENCE\n${'\u4e2d\u6587'.repeat(10000)}\nTAIL`;
+        const expected = `Status: completed\nOutput:\n${text}`;
+        const history = new ContextManager({ toolOutputChars: 0 });
+        const items = recordToolOutputToContextManager(history, {
+            id: 'long-output',
+            tool,
+            callType,
+            args: callType === 'custom' ? { input: 'text(result)' } : { cmd: 'example' },
+            response: {
+                ok: true,
+                status: 'completed',
+                result: { content: [{ type: 'text', text }] }
+            }
+        }, 0, { toolOutputChars: 0 });
+
+        const immediate = FunctionCallOutputPayload.toText(items.find((item) => item.type === outputType).output);
+        assert.equal(immediate.length, expected.length);
+        assert.equal(immediate, expected);
+
+        const restored = restoreModelInputContextManagerFromCheckpoint(history.toCheckpoint());
+        assert.equal(restored.toolOutputChars, 0);
+        const projected = restored.forPrompt();
+        const wireOutput = responseItemsToWireItems(projected).find((item) => item.type === outputType);
+        assert.equal(FunctionCallOutputPayload.toText(wireOutput.output), expected);
+        const chatOutput = responseItemsToChatMessages({ input: projected }).find((item) => item.role === 'tool');
+        assert.equal(chatOutput.content, expected);
+    });
+
+    test(`${tool} keeps default and explicitly requested output budgets`, () => {
+        const text = `HEAD\n${'x'.repeat(40000)}\nTAIL`;
+        for (const [toolOutputChars, expectedBudget] of [
+            [undefined, 24000], [null, 24000], [12000, 12000], [50000, null]
+        ]) {
+            const items = toolOutputToModelInputItems({
+                id: 'bounded-output',
+                tool,
+                callType,
+                response: { ok: true, status: 'completed', result: { text } }
+            }, 0, { toolOutputChars });
+            const output = FunctionCallOutputPayload.toText(items.find((item) => item.type === outputType).output);
+            const body = output.slice('Status: completed\nOutput:\n'.length);
+            if (expectedBudget === null) {
+                assert.equal(body, text);
+            } else {
+                assert.equal(body.length, expectedBudget);
+                assert.match(body, /\[truncated for model budget\]/);
+                assert.ok(body.startsWith('HEAD\n'));
+                assert.ok(body.endsWith('\nTAIL'));
+            }
+        }
+    });
+}
+
 test('native provider calls stay canonical and receive exactly one AILIS-owned output', () => {
     const history = new ContextManager();
     history.recordItems([
@@ -118,7 +176,7 @@ test('native provider calls stay canonical and receive exactly one AILIS-owned o
     );
 });
 
-test('ContextManager keeps only the newest bounded image states in a model projection', () => {
+test('ContextManager preserves image history in source order in a model projection', () => {
     const history = new ContextManager();
     for (let index = 0; index < 10; index += 1) {
         const callId = `computer-${index}`;
@@ -139,8 +197,7 @@ test('ContextManager keeps only the newest bounded image states in a model proje
     }
 
     const projected = history.forPrompt({
-        inputModalities: ['input_image'],
-        maxInputImages: 2
+        inputModalities: ['input_image']
     });
     const images = [];
     const collectImages = (value) => {
@@ -151,10 +208,7 @@ test('ContextManager keeps only the newest bounded image states in a model proje
     };
     collectImages(projected);
 
-    assert.deepEqual(images, [
-        'C:\\screens\\screen-8.png',
-        'C:\\screens\\screen-9.png'
-    ]);
+    assert.deepEqual(images, Array.from({ length: 10 }, (_, index) => `C:\\screens\\screen-${index}.png`));
     const rawImages = [];
     const collectRawImages = (value) => {
         if (!value || typeof value !== 'object') return;
@@ -1153,6 +1207,30 @@ test('ContextManager records ResponseItems and normalizes orphan outputs before 
     assert.match(FunctionCallOutputPayload.toText(promptItems[1].output), /did not produce an output/);
 });
 
+test('targeted history reads and text projections keep the canonical checkpoint detached', () => {
+    const history = new ContextManager({ items: [
+        { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'first' }] },
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'reply' }] },
+        { type: 'message', role: 'user', content: [
+            { type: 'input_text', text: 'inspect this' },
+            { type: 'input_image', image_url: 'data:image/png;base64,AA==' }
+        ] }
+    ] });
+    const before = history.toCheckpoint();
+    assert.equal(history.itemCount, 3);
+    assert.equal(history.anyItem((item) => item.role === 'assistant'), true);
+    const selected = history.findLastItem((item) => item.role === 'user');
+    assert.equal(selected.content[0].text, 'inspect this');
+    selected.content[0].text = 'changed selection';
+    const textOnly = history.forPromptPackage({ inputModalities: ['text'] }).recentResponseItems;
+    assert.deepEqual(textOnly.slice(0, 2), before.items.slice(0, 2));
+    assert.equal(textOnly.at(-1).content.some((part) => part.type === 'input_image'), false);
+    textOnly[0].content[0].text = 'changed projection';
+    const withImages = history.forPromptPackage({ inputModalities: ['text', 'image'] }).recentResponseItems;
+    assert.deepEqual(withImages, before.items);
+    assert.deepEqual(history.toCheckpoint(), before);
+});
+
 test('ContextManager checkpoint round-trips Codex ContextManager history', () => {
     const history = new ContextManager();
     history.recordItems(toolOutputToModelInputItems({
@@ -1423,6 +1501,18 @@ test('Prompt model preserves Codex-shaped request fields', () => {
     assert.equal(payload.input[0].type, 'message');
     assert.equal(payload.tools[0].name, 'artifact_tools');
     assert.deepEqual(payload.prompt, prompt);
+});
+
+test('a wire-only prompt has the same contents and does not share its source input', () => {
+    const prompt = Prompt.create({
+        input: [ResponseItem.message({ role: 'user', text: 'before' })]
+    });
+    const { prompt: includedPrompt, ...withPrompt } = Prompt.toRequestPayload(prompt, { includePromptObject: true });
+    const wire = Prompt.toRequestPayload(prompt);
+    assert.deepEqual(wire, withPrompt);
+    wire.input[0].content[0].text = 'changed';
+    assert.equal(prompt.input[0].content[0].text, 'before');
+    assert.equal(includedPrompt.input[0].content[0].text, 'before');
 });
 
 test('ContextManager installs CompactedItem replacement_history as canonical history', () => {

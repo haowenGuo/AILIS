@@ -1,20 +1,17 @@
-# AILIS
+<div align="center">
+  <img width="156" alt="AILIS" src="Resources/Emotes/ailis/wave.png">
+  <h1>AILIS · 1.8.0</h1>
+  <p><strong>会話も作業も一緒にできるデスクトップ AI パートナー。</strong></p>
+  <p><a href="https://github.com/haowenGuo/AILIS/releases/tag/v1.8.0"><strong>ダウンロード</strong></a> · <a href="docs/releases/v1.8.0.md">リリースノート</a> · <a href="docs/README.md">手引き</a></p>
+  <p><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a></p>
+</div>
 
-このマニュアルは統合 Agent を含む現在のソースを説明します。[v1.4.2](https://github.com/haowenGuo/AILIS/releases/tag/v1.4.2) には新しいチャット画面・設定画面と ASR の修正が含まれます。Unity や大容量の音声・モデル環境は同梱しません。[リリースノート](docs/releases/v1.4.2.md)で要件をご確認ください。
+コントロールパネルでモデルの接続先と作業フォルダーを選びます。最初は「この二つの文書を変更せずに比較して」と頼んでみてください。
 
-AILIS は、テキスト・音声対話、ツールを使うタスク、継続的なコンテキスト、R12 Live2D アバターを備えたデスクトップアプリです。
+1.8 では Live2D R12（21 種類のモーション、17 種類の表情）と対応接続向けの V3 ツール仕様を採用しました。会話の要約と必要に応じた履歴検索に対応し、1.7 の編集可能な TypeScript 層も引き続き利用できます。
 
-## 起動
+Windows x64、Linux x64、macOS（Intel・Apple Silicon）向けの配布版はローカル音声認識用の Whisper Small を同梱します。オンラインモデルとリモート音声合成には通信が必要です。送信前にファイルの内容と権限を確認してください。
 
-リポジトリのルートで pnpm 10.33.0 を使用します。
+**[評価結果](docs/evaluation.md)** · GAIA は 165 問完了、自動一致 126 問（76.36%）、確認待ち 39 問。LoCoMo はブラインド評価で 1,315 / 1,540（85.39%）。配布パッケージ自体の評価ではありません。
 
-```powershell
-pnpm install --frozen-lockfile
-pnpm desktop:dev
-```
-
-コントロールパネルでモデルサービスを設定してください。音声、画像、外部ツールにはそれぞれ追加の設定や依存関係が必要です。
-
-[中国語マニュアル](docs/README.md) · [English](README.md) · [贡献约定](CONTRIBUTING.md) · [License](LICENSE)
-
-技術マニュアルは中国語で一元管理しています。外部のモデルや素材には個別の利用条件があります。
+[MIT](LICENSE) · [R12 / Live2D](installer/R12-THIRD-PARTY-NOTICES.txt) · [Development](docs/engineering/development.md)

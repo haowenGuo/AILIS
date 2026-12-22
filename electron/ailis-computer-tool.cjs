@@ -8,6 +8,7 @@ const zlib = require('zlib');
 const { execFile, spawn } = require('child_process');
 const { randomUUID } = require('crypto');
 const { createAILISPlatformAdapter, getDefaultPlatformAdapter } = require('./ailis-platform-adapter.cjs');
+const { isFullControlContext, protectedRootForPath } = require('./ailis-filesystem-boundary.cjs');
 const { extractPdfDocument } = require('./ailis-pdf-document-engine.cjs');
 const { buildTextPreview } = require('./ailis-output-store.cjs');
 const { MAX_IMAGE_BYTES, imageToolResult } = require('./ailis-image-content.cjs');
@@ -232,19 +233,6 @@ function protectedRoots(runtime = {}) {
     return getRuntimePlatform(runtime).protectedRoots();
 }
 
-function isFullControlContext(context = {}) {
-    const rawProfile = typeof context.permissionProfile === 'string'
-        ? context.permissionProfile
-        : context.permissionProfile?.id || context.permissions || context.policy || context.sandbox;
-    const profile = normalizeString(rawProfile).toLowerCase();
-    return (
-        profile === 'danger-full-access' ||
-        profile === 'full-access' ||
-        context.allowComputerWideAccess === true ||
-        (context.computerControlEnabled === true && context.allowOutsideWorkspace === true)
-    );
-}
-
 function resolveTargetPath(rawPath, runtime = {}) {
     const value = normalizeString(rawPath);
     if (!value) {
@@ -269,8 +257,12 @@ function guardPath(targetPath, action, context = {}, runtime = {}) {
     const readOnly = READ_ONLY_ACTIONS.has(action);
     const commonRoots = commonUserRoots(runtime);
     const platformAdapter = getRuntimePlatform(runtime);
-    const protectedHit = protectedRoots(runtime).find((root) => isPathInside(root, targetPath, platformAdapter));
-    if (protectedHit && isFullControlContext(context)) {
+    const fullControl = isFullControlContext(context);
+    const insideCommon = commonRoots.some((root) => isPathInside(root, targetPath, platformAdapter));
+    const explicitOutside = context.allowOutsideWorkspace === true || context.allowComputerWideAccess === true;
+    const protectedHit = protectedRoots(runtime).find(root => isPathInside(root, targetPath, platformAdapter)) ||
+        (fullControl && !insideCommon && !explicitOutside ? protectedRootForPath(targetPath, platformAdapter) : '');
+    if (protectedHit && fullControl) {
         return createErrorResult(
             'blocked',
             '完全控制模式仍然拒绝访问 C 盘系统保护路径。',
@@ -282,15 +274,16 @@ function guardPath(targetPath, action, context = {}, runtime = {}) {
             }
         );
     }
-    const insideCommon = commonRoots.some((root) => isPathInside(root, targetPath, platformAdapter));
     if (insideCommon) {
         return null;
     }
-    const outsideAllowed = context.allowOutsideWorkspace === true || context.allowComputerWideAccess === true;
+    // The full-control profile is itself the host grant. It need not also set
+    // a redundant boolean to use an ordinary directory outside commonRoots.
+    const outsideAllowed = explicitOutside || fullControl;
     if (!outsideAllowed) {
         return createErrorResult(
             'blocked',
-            'computer 默认只访问工作区、用户目录和临时目录。访问其他路径需要 context.allowOutsideWorkspace=true。',
+            '当前权限只允许常用目录。访问其他普通项目目录需要完全控制模式或宿主明确授权。',
             {
                 path: targetPath,
                 action,
@@ -2300,6 +2293,12 @@ class ComputerRuntime {
         this.watchers = new Map();
         this.workspaceRoot = options.workspaceRoot || process.cwd();
         this.platformAdapter = createAILISPlatformAdapter(options.platformAdapter || options.platform || {});
+        const supportedNative = Boolean(require('./codex-exec-release.json').platforms[`${process.platform}-${process.arch}`]);
+        const execBackend = options.execBackend || process.env.AILIS_EXEC_BACKEND || (supportedNative ? 'codex' : 'legacy');
+        if (!['legacy', 'codex'].includes(execBackend)) throw new Error(`Unknown exec backend: ${execBackend}`);
+        this.nativeExec = execBackend === 'codex'
+            ? new (require('./codex-exec-runtime.cjs').CodexExecRuntime)(options.codexExec)
+            : null;
     }
 
     createWatchRecord(target, args = {}) {
@@ -3010,6 +3009,28 @@ class ComputerRuntime {
         if (guard) {
             return guard;
         }
+        // Native EXEC accepts cmd. The computer adapter also supports
+        // direct argv, custom devices and per-process deadlines.
+        if (this.nativeExec && args.cmd && !commandArgs.length && args.timeoutMs == null) {
+            validateWorkingDirectory(workdir);
+            if (args.dryRun === true) {
+                const details = { status: 'completed', action: 'exec_command', dryRun: true,
+                    backend: 'codex', command, workdir,
+                    yield_time_ms: require('./codex-exec-runtime.cjs').execYield(args.yield_time_ms),
+                    max_output_tokens: args.max_output_tokens ?? 10000 };
+                return createTextResult(JSON.stringify(details, null, 2), details);
+            }
+            try {
+                const result = await this.nativeExec.execCommand({ ...args, cmd: command }, {
+                    workdir, runId: context.runId || '', nested: context.codeModeNested === true
+                });
+                return createTextResult(require('./codex-exec-runtime.cjs').responseText(result), {
+                    ...result, status: 'completed', action: 'exec_command', command, workdir
+                });
+            } catch (error) {
+                return createErrorResult('exec_failed', error.message, { action: 'exec_command', command, workdir });
+            }
+        }
         const yieldTimeMs = normalizeNumber(args.yield_time_ms || args.yieldTimeMs, DEFAULT_EXEC_YIELD_TIME_MS, MIN_EXEC_YIELD_TIME_MS, MAX_EXEC_YIELD_TIME_MS);
         const maxOutputTokens = normalizeNumber(args.max_output_tokens || args.maxOutputTokens, DEFAULT_EXEC_MAX_OUTPUT_TOKENS, 256, 100000);
         if (args.dryRun === true) {
@@ -3238,6 +3259,24 @@ class ComputerRuntime {
         if (!id) {
             return createErrorResult('needs_config', 'write_stdin 需要 session_id 或 sessionId 参数。');
         }
+        if (this.nativeExec && !this.sessions.has(id) && !this.ptySessions.has(id)) {
+            if (input) {
+                const approval = approvalRequired('write_stdin', args, context);
+                if (approval) return approval;
+            }
+            try {
+                const result = await this.nativeExec.writeStdin({ ...args, session_id: id, chars: input }, {
+                    nested: context.codeModeNested === true
+                });
+                return createTextResult(require('./codex-exec-runtime.cjs').responseText(result), {
+                    ...result, status: 'completed', action: 'write_stdin'
+                });
+            } catch (error) {
+                return createErrorResult('exec_failed', error.message, {
+                    action: 'write_stdin', error: error.message, nativeSessionId: id
+                });
+            }
+        }
         const processRecord = this.sessions.get(id);
         const ptyRecord = this.ptySessions.get(id);
         if (!processRecord && !ptyRecord) {
@@ -3291,6 +3330,12 @@ class ComputerRuntime {
 
     async processKill(args, context) {
         const id = normalizeString(args.sessionId || args.id);
+        if (this.nativeExec?.records.has(id)) {
+            const approval = approvalRequired('process_kill', args, context);
+            if (approval) return approval;
+            const result = await this.nativeExec.terminate(id);
+            return createTextResult(JSON.stringify(result), { status: 'completed', action: 'process_kill', sessionId: id, ...result });
+        }
         const record = this.sessions.get(id);
         if (!record) {
             return createErrorResult('not_found', `没有找到进程会话：${id}`, { sessionId: id });
@@ -3321,6 +3366,7 @@ class ComputerRuntime {
 
     async stopOwnedRun(runId) {
         if (!runId) return false;
+        const nativeStopped = this.nativeExec ? await this.nativeExec.stopOwnedRun(runId) : true;
         const alive = record => record.child
             ? Boolean(record.child.pid && record.child.exitCode === null && record.child.signalCode === null)
             : record.status === 'running';
@@ -3331,10 +3377,11 @@ class ComputerRuntime {
         }
         const until = Date.now() + 15000;
         while (records.some(alive) && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 50));
-        return records.every(record => !alive(record));
+        return nativeStopped && records.every(record => !alive(record));
     }
 
     async shutdown() {
+        if (this.nativeExec) await this.nativeExec.shutdown();
         for (const record of this.watchers.values()) {
             try {
                 record.watcher?.close();
@@ -3425,7 +3472,7 @@ function schemaResult(runtime) {
             protectedRoots: protectedRoots(runtime),
             platform: getRuntimePlatform(runtime).getStatus(),
             mutationsRequireApproval: true,
-            outsideWorkspaceRequires: 'context.allowOutsideWorkspace=true',
+            outsideWorkspaceRequires: 'full-control profile or an explicit host grant (allowOutsideWorkspace / allowComputerWideAccess)',
             protectedMutationRequires: 'context.allowSystemMutation=true plus approval; full-control still keeps C drive system roots blocked',
             deleteDefault: 'trash/quarantine; permanent delete requires allowPermanentDelete=true and dangerous=true',
             rollbackJournal: rollbackJournalPath(runtime),

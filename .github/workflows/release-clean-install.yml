@@ -101,7 +101,7 @@ jobs:
             target: linux-x64
           - os: macos-15-intel
             target: darwin-x64
-          - os: macos-14
+          - os: macos-15
             target: darwin-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 100
@@ -124,6 +124,14 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Prepare native terminal executable permissions
         run: node scripts/prepare-native-node.cjs
+      - name: Install pinned native command runtime
+        if: runner.os != 'macOS'
+        run: node scripts/install-codex-exec.cjs
+      - name: Native EXEC, permission and cancellation contracts
+        if: runner.os != 'macOS'
+        run: node --test --test-concurrency=1 tests/codex-exec-native.test.mjs
+      - name: Verify compiled policy
+        run: node scripts/build-outer-runtime.cjs --check
       - name: Source packaging and ASR contracts
         run: >-
           node --test --test-concurrency=1
@@ -151,6 +159,23 @@ jobs:
           tests/ailis-agent-runner.test.mjs
           tests/ailis-context-budget.test.mjs
           tests/ailis-unified-compaction.test.mjs
+          tests/ailis-hierarchical-user-memory.test.mjs
+          tests/chat-companion-scene.test.mjs
+          tests/chat-tts-streaming-lip-sync.test.mjs
+          tests/ailis-spoken-reply.test.mjs
+          tests/tts-speech-text.test.mjs
+          tests/ailis-memory-completion-status.test.mjs
+          tests/ailis-production-closure.test.mjs
+          tests/periphery-packaging.test.mjs
+          tests/periphery-compiler.test.cjs
+          tests/periphery-seed.test.cjs
+          tests/chat-appearance.test.mjs
+          tests/codex-cli-contract.test.cjs
+          tests/codex-exec-output.test.mjs
+          tests/ailis-memory-summary.test.mjs
+          tests/r12-live-director.test.mjs
+          tests/r12-performance-composer.test.mjs
+          tests/r12-spoken-beats.test.mjs
       - name: Fresh-profile system-only-PATH source execution
         id: cold
         run: node scripts/test-clean-runtime.mjs --output release/evidence/${{ matrix.target }}/source-cold-runtime.json
@@ -161,8 +186,13 @@ jobs:
         run: node scripts/prepare-bundled-asr.mjs
       - name: Stage automatic ASR wake-word model
         run: node scripts/prepare-wake-model.mjs
+      - name: Record macOS build disk capacity
+        if: runner.os == 'macOS'
+        run: df -h . "${{ runner.temp }}"
       - name: Build native versioned release artifacts (no publishing)
         run: node scripts/build-native-release.mjs
+      - name: Load bundled R12 from packaged pages with external network disabled
+        run: node scripts/test-packaged-r12.mjs
       - name: Verify actual packaged code and relocated offline recognition
         run: node scripts/build-native-release.mjs --verify
       - name: Windows real NSIS install, installed offline ASR, first launch and uninstall
@@ -171,14 +201,13 @@ jobs:
         run: >-
           ./scripts/validate-clean-install.ps1
           -ArtifactRoot "${{ github.workspace }}\release"
-          -ExpectedVersion "1.4.9"
           -ReportRoot "${{ github.workspace }}\release\evidence\win32-x64\nsis"
           -VerifyBundledRuntime
       - name: Upload native packages and evidence even on failure
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ailis-v1.4.9-${{ matrix.target }}-${{ github.sha }}
+          name: ailis-v1.8.0-${{ matrix.target }}-${{ github.sha }}
           compression-level: 0
           retention-days: 7
           path: |

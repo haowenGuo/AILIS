@@ -38,6 +38,8 @@ function buildToolContext(requestContext = {}, fallbackWorkspace = '', sessionId
         'runId',
         'run_id',
         'sessionId',
+        // Assigned by the hosted manager after tenant validation, never by the model.
+        'localConnectorLease',
         'agentRole',
         'agent_role',
         'contextMode',

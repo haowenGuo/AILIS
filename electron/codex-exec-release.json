@@ -1,0 +1,26 @@
+{
+  "version": "0.159.0",
+  "commit": "687a119f0fcaace47e1f1abcc77cec6c813fd6da",
+  "sourceSha256": {
+    "codex-rs/core/src/unified_exec/head_tail_buffer.rs": "51773c7e340e8b3be3494d96e88ed6f6ec6d53845475d7ae167ccaff80297a1d",
+    "codex-rs/utils/string/src/truncate.rs": "2a9b276c271c298e4f96c392b6abb9a3b1a7b77e823663fb743a64aaddcf0311"
+  },
+  "platforms": {
+    "win32-x64": {
+      "directory": "windows",
+      "target": "x86_64-pc-windows-msvc",
+      "executable": "codex.exe",
+      "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.159.0-win32-x64.tgz",
+      "integrity": "sha512-Fp+TghoUzxOguHj/WAxOIZCIJpTOb4pB9p90tf6+g2PSTWSCvqpawwxPmDuCMxKs8Sn1gO5zP621PoCkBt5cuQ==",
+      "sha256": "0e2a4cd6ac1b329e64ec74745e38b71a3d4fa701102c86f49cf605d23a02c4df"
+    },
+    "linux-x64": {
+      "directory": "linux",
+      "target": "x86_64-unknown-linux-musl",
+      "executable": "codex",
+      "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.159.0-linux-x64.tgz",
+      "integrity": "sha512-7ks+EeQjX33wfJXbggseyF0CJRFVgzDHA6BzC7mJjFsJKmdAuOFWMFeMeZe8vL/G6xEpL29wOdwR85sK49F0iA==",
+      "sha256": "d2752c52353401f7f6efbfcea68796f4f7a3d3e4769f5d1da53fa49d4856b72f"
+    }
+  }
+}

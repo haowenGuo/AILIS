@@ -2,6 +2,12 @@
 
 一次用户交互可以包含多次模型请求和工具调用。AILIS 用 Session 表示连续上下文，用 run 表示一次执行，用 iteration 表示执行内的一轮模型决策。
 
+## 1.8 的默认桌面链路
+
+聊天窗口通过预加载接口把请求交给网关。统一 Agent 使用 AILIS 人设。在兼容的模型桥接请求上，[V3 契约](../../electron/codex-cli-contract.cjs)把初始声明放在固定位置，扩展工具经 additional_tools 提供。它是请求字段，不是冒充用户添加一条对话。其他提供方仍使用各自协议。
+
+模型选择执行后，[工具运行时](../../electron/codex-cli-runtime.cjs)分发到本地执行器。提供工具声明不等于授权。用户的选择经当前会话、运行和问题标识回到等待中的任务；停止操作与回答问题不同。完整文字留在对话中，[角色口播](../../electron/ailis-spoken-reply.cjs)与 R12 渲染是独立步骤。
+
 ## 请求与返回
 
 桌面聊天服务向 Gateway 提交 sessionId、message、messageHistory、attachments、modelImageAttachments 和 context。主聊天请求带有 unified_agent 角色标识。模型设置由请求或宿主提供。

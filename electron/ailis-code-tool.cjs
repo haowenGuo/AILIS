@@ -2,6 +2,8 @@ const fsp = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
+const { isFullControlContext, protectedRootForPath } = require('./ailis-filesystem-boundary.cjs');
+const { getDefaultPlatformAdapter } = require('./ailis-platform-adapter.cjs');
 
 const parser = require('@babel/parser');
 const traverseModule = require('@babel/traverse');
@@ -123,7 +125,15 @@ function guardPath(targetPath, context = {}, runtime = {}) {
     if (context.allowOutsideWorkspace === true || context.allowComputerWideAccess === true) {
         return null;
     }
-    return createErrorResult('blocked', 'code 工具默认只访问当前工作区。访问外部路径需要 context.allowOutsideWorkspace=true。', {
+    const platform = runtime.platformAdapter || getDefaultPlatformAdapter();
+    // Use the Windows desktop policy; other hosts keep their existing grants.
+    if (isFullControlContext(context) && platform.isHostWindows()) {
+        if (protectedRootForPath(targetPath, platform)) {
+            return createErrorResult('blocked', 'code 工具不能访问系统保护目录。', { path: targetPath });
+        }
+        return null;
+    }
+    return createErrorResult('blocked', '当前权限只允许访问工作区；外部项目需要完全控制模式或宿主明确授权。', {
         path: targetPath,
         workspace
     });

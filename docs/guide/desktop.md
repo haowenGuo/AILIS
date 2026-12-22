@@ -1,15 +1,17 @@
 # 使用桌面应用
 
-AILIS 将聊天、工具执行和角色交互放在同一个桌面应用中。完成文本对话需要 Electron 应用、已安装的项目依赖，以及可用的模型服务；语音、视觉和扩展工具按需配置。
+[下载 v1.8.0](https://github.com/haowenGuo/AILIS/releases/tag/v1.8.0)。安装包自带桌面运行环境，不需要安装 Node 或 Python。
 
-## 启动
+## 首次启动
 
-在要运行的仓库根目录打开终端。项目使用 pnpm，版本由 package.json 中的 packageManager 固定为 10.33.0。
+1. Windows x64 选择 Setup，Linux x64 选择对应发行包，Mac 根据处理器选择 arm64 或 x64。下载后与同一 Release 的 SHA256SUMS.txt 核对。
+2. 升级前退出旧版，备份用户数据和可编辑外围目录。不要让两份程序同时写一个用户目录。
+3. 从托盘打开控制面板，配置模型服务与可写工作目录。先发送一句问候，再测试只读文件操作。离线可以显示角色与本地转录；在线对话和远程语音合成需要可用连接。
+4. R12 的动作和表情随交互变化。没有声音时先检查语音开关、输出设备及语音服务，不要用口型是否变化判断模型是否已经作答。
 
-```powershell
-pnpm install --frozen-lockfile
-pnpm desktop:dev
-```
+## 从源码启动
+
+先完成[依赖和命令执行器准备](../engineering/development.md)，再运行 `pnpm desktop:dev`。
 
 开发模式同时启动 Vite 与 Electron。Vite 使用 5173 端口，并监听 0.0.0.0；请在受信网络使用。需要用生产前端启动时执行：
 

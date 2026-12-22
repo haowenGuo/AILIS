@@ -4,6 +4,20 @@
 
 开发工作以可定位的入口、明确的数据契约和可复现的验证为单位。先确定功能属于桌面、Hosted、Python 服务还是浏览器页面，再沿调用关系修改。
 
+## 1.8 桌面开发
+
+使用 Node 22、pnpm 10.33.0。从干净检出开始：
+
+```sh
+pnpm install --frozen-lockfile
+node scripts/build-outer-runtime.cjs --check
+node scripts/compile-periphery-runtime.cjs --check
+```
+
+Windows x64 和 Linux x64 另运行 `node scripts/install-codex-exec.cjs`，校验指定版本的原生命令执行程序。macOS 使用平台适配器，不运行此安装命令。再用 `pnpm desktop:dev` 启动，或用 `pnpm build:desktop` 构建并校验 R12。首次准备模型运行时需要网络。
+
+修改 TypeScript 宿主后，运行对应的编译脚本（不带 --check），连同生成的文件一起核对。修改用户层应用请看[可编辑外围](editable-periphery.md)，不需要改 Electron 宿主。
+
 ## 建立工作环境
 
 使用 package.json 指定的 pnpm，安装锁文件中的依赖。JavaScript 渲染层使用 ES module；Electron 主进程与多数运行模块使用 CommonJS；Python worker 和后端使用单独的解释器环境。
@@ -11,7 +25,7 @@
 记录工作目录、Git commit 与未提交改动。涉及较大重构时，在尚不存在的目录建立工作树：
 
 ```powershell
-git worktree add ../ailis-feature -b codex/ailis-feature HEAD
+git worktree add ../ailis-feature -b feat/ailis-feature HEAD
 ```
 
 测试状态、发布输出和端口也应独立安排。

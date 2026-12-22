@@ -5,13 +5,19 @@
     "desktop": {
       "entries": ["electron/main.cjs"],
       "pages": {"agentLab": "agent-lab.html", "control": "control.html", "pet": "pet.html", "chat": "chat.html", "quickControls": "quick-controls.html", "visionRegion": "vision-region.html"},
-      "tests": ["tests/ailis-unified-agent.test.mjs", "tests/ailis-code-mode-packaging.test.mjs", "tests/ailis-runtime.test.mjs", "tests/ailis-production-closure.test.mjs"]
+      "tests": ["tests/ailis-unified-agent.test.mjs", "tests/ailis-code-mode-packaging.test.mjs", "tests/ailis-runtime.test.mjs", "tests/ailis-production-closure.test.mjs", "tests/periphery-packaging.test.mjs"],
+      "periphery": {
+        "host": ["electron/periphery/host.cjs", "electron/periphery/runtime.cjs", "electron/periphery/compiler.cjs", "electron/periphery/service.html"],
+        "factory": ["main.ts", "context.ts", "service.ts", "README.md"]
+      }
     },
     "hosted": {"entries": ["scripts/start-ailis-hosted-runtime.cjs"], "pages": {}, "tests": ["tests/ailis-hosted-runtime.test.mjs"]},
     "website": {"entries": [], "pages": {"index": "index.html"}, "tests": []},
     "demo": {"entries": [], "pages": {"test": "Test/index.html"}, "tests": ["tests/browser-speech-recognition.test.mjs"]}
   },
   "edges": [
+    {"from":"electron/ailis-self-update-manager.cjs","to":["electron/ailis-self-update-worker.cjs"],"reason":"Candidate validator launched in a separate Electron-as-Node process"},
+    {"from":"electron/ailis-outer-regression.cjs","to":["runtime/tool-regression-10.json"],"reason":"Fixed official regression task identities and file hashes used by native evidence review"},
     {"from": "electron/wake-word-host.cjs", "to": ["electron/wake-word-worker.cjs"], "reason": "Opt-in keyword spotter worker loaded by worker_threads"},
     {"from": "electron/main.cjs", "to": ["electron/preload.cjs", "installer/ailis-runtime-components.json"], "reason": "Electron preload boundary and runtime component installer manifest"},
     {"from": "electron/quick-controls-window.cjs", "to": ["electron/quick-controls-preload.cjs"], "reason": "Sandboxed quick controls preload loaded by BrowserWindow"},
@@ -28,14 +34,17 @@
     {"from": "electron/ailis-skills.cjs", "directories": ["electron/skills"], "reason": "dynamic skill ID enumeration; preserve every bundled skill and its resources"}
   ],
   "externalLoads": [
+    {"from":"electron/ailis-self-update-worker.cjs","expression":"import(pathToFileURL(require.resolve('vite', { paths: [root] })).href)","reason":"Pinned bundled Vite resolved from candidate dependencies"},
+    {"from":"electron/ailis-plugin-worker.cjs","expression":"import(pathToFileURL(path.join(directory, runtime.entry)).href)","reason":"explicitly approved plugin entry inside a copied package; package hash and paths are checked before import; user-installed third-party code is not bundled product code or a security sandbox"},
     {"from": "electron/main.cjs", "expression": "require(process.env.AILIS_WORLD_SERVICE_MODULE)", "reason": "opt-in headless world transport, supplied by the developer through AILIS_WORLD_SERVICE_ONLY and an external module path; not enabled or bundled in the desktop release"},
     {"from": "electron/ailis-gateway.cjs", "expression": "import(pathToFileURL(harnessPath).href)", "reason": "optional OpenClaw SDK agent-harness in separately prepared build-cache/openclaw-runtime; not bundled or validated by source closure"},
     {"from": "electron/openclaw-runtime.cjs", "expression": "import(pathToFileURL(runtimePath).href)", "reason": "optional OpenClaw gateway SDK, selected from installed runtime candidates; no hermeticity claim for this path"}
   ],
   "runtimeRequirements": [
+    "The editable periphery uses regular files in resources/periphery-factory and an unpacked Node worker with the production TypeScript compiler; it does not require Vite at runtime",
     "Electron and production npm dependencies, including the selected Stockfish engine binary",
     "Python dependencies for research, RAGFlow table import, ASR and TTS; the source subset does not install interpreters or model weights",
     "Configured provider, external MCP servers and optional OpenClaw SDK are runtime integrations, not first-party source files",
-    "Desktop R12 model, motion and Cubism runtime files are staged and hash-verified by scripts/stage-r12.mjs; web VRM assets are separate"
+    "The desktop build stages R12 model and runtime assets against runtime/r12-inventory.json; they are not inferred from JS imports alone"
   ]
 }

@@ -267,6 +267,7 @@ contextBridge.exposeInMainWorld('ailisDesktop', {
         receipt: payload => ipcRenderer.invoke('ailis:task-receipt', payload),
         submit: payload => ipcRenderer.invoke('ailis:task-submit', payload),
         stop: payload => ipcRenderer.invoke('ailis:task-stop', payload),
+        answerUserInput: payload => ipcRenderer.invoke('ailis:task-answer-user-input', payload),
         confirmRecovery: payload => ipcRenderer.invoke('ailis:task-confirm-recovery', payload),
         resource: payload => ipcRenderer.invoke('ailis:task-resource', payload),
         toolOutput: payload => ipcRenderer.invoke('ailis:task-tool-output', payload),

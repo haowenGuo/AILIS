@@ -8,7 +8,7 @@ const { execFileSync } = require('node:child_process');
 const parser = require('@babel/parser');
 const ROOT = path.resolve(__dirname, '..');
 const JS = /\.(?:cjs|mjs|js|jsx)$/;
-const SOURCE = /\.(?:cjs|mjs|js|jsx|py|html|css|sh|ps1|nsh)$/;
+const SOURCE = /\.(?:cjs|mjs|js|jsx|ts|cts|py|html|css|sh|ps1|nsh)$/;
 
 function readManifest(root = ROOT) {
     return JSON.parse(fs.readFileSync(path.join(root, 'runtime/production-entrypoints.json'), 'utf8'));
@@ -55,6 +55,11 @@ function audit({ root = ROOT, profile = 'desktop', manifest = readManifest(root)
         else errors.push({ from, to: spec, reason: `unresolved ${reason}` });
     };
     // Explicit process, Python importlib, config and filesystem-resource boundaries.
+    if (product.periphery) {
+        for (const file of product.periphery.host) add('electron/main.cjs', file, 'periphery host, worker and service document');
+        for (const name of product.periphery.factory)
+            add('electron/main.cjs', 'outer/application/' + name, 'factory template shipped as a regular extraResource');
+    }
     for (const edge of manifest.edges) {
         for (const to of edge.to || []) add(edge.from, to, edge.reason);
         for (const directory of edge.directories || []) {
@@ -129,10 +134,15 @@ function assertValid(report) {
     return report;
 }
 
+// Vite bundles page entries; the service document is loaded directly by Electron.
+function isDesktopRawFile(file) {
+    return !file.startsWith('src/') && (!file.endsWith('.html') || file === 'electron/periphery/service.html');
+}
+
 function desktopFiles(root = ROOT) {
     const report = assertValid(audit({ root }));
     // Renderers are bundled by Vite. Raw src/HTML are evidence, not duplicate shipping files.
-    return report.files.filter(file => !file.startsWith('src/') && !file.endsWith('.html'));
+    return report.files.filter(file => isDesktopRawFile(file) && !file.startsWith('outer/application/'));
 }
 
 function assertDesktopBuild(root = ROOT) {
@@ -170,7 +180,7 @@ function extract(destination, { root = ROOT, report = assertValid(audit({ root }
     if (report.profile !== 'desktop') throw new Error('Extraction currently supports desktop only; other profiles are audit-only');
     if (includeDist) assertDesktopBuild(root);
     fs.mkdirSync(target, { recursive: true });
-    const ship = report.files.filter(file => !includeDist || (!file.startsWith('src/') && !file.endsWith('.html')));
+    const ship = report.files.filter(file => !includeDist || isDesktopRawFile(file));
     for (const file of ship) {
         const output = path.join(target, file);
         fs.mkdirSync(path.dirname(output), { recursive: true });

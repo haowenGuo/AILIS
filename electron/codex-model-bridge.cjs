@@ -7,6 +7,7 @@ const path = require('node:path');
 const tls = require('node:tls');
 const { spawn, spawnSync } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
+const { supportsFunctions, projectFunctions, localToolCalls } = require('./codex-functions-contract.cjs');
 const {
     responseItemsToWireItems
 } = require('./ailis-response-model.cjs');
@@ -38,7 +39,6 @@ const CODEX_ENTRYPOINT_RELATIVE_PATH = path.join(
     'bin',
     'codex.js'
 );
-const MAX_CODEX_BRIDGE_IMAGES = 8;
 const MAX_CODEX_BRIDGE_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_CODEX_BRIDGE_TOTAL_IMAGE_BYTES = 40 * 1024 * 1024;
 const MAX_CODEX_TURN_STATE_ENTRIES = 256;
@@ -128,9 +128,6 @@ function collectCodexBridgeImageInputs(messages = []) {
                 source,
                 detail: normalizeText(part.detail || part.image_url?.detail, 'auto').toLowerCase()
             });
-            if (images.length >= MAX_CODEX_BRIDGE_IMAGES) {
-                return images;
-            }
         }
     }
     return images;
@@ -273,6 +270,7 @@ function appendCodexProtocolAudit(audit, event = {}) {
 function codexProtocolRequestSummary(requestBody = {}, body = '') {
     const input = Array.isArray(requestBody.input) ? requestBody.input : [];
     const tools = Array.isArray(requestBody.tools) ? requestBody.tools : [];
+    const additional = input.filter(item => item?.type === 'additional_tools').flatMap(item => item.tools || []);
     return {
         model: normalizeText(requestBody.model),
         promptCacheKey: normalizeText(requestBody.prompt_cache_key),
@@ -283,6 +281,11 @@ function codexProtocolRequestSummary(requestBody = {}, body = '') {
         instructionsSha256: createHash('sha256').update(String(requestBody.instructions || '')).digest('hex'),
         toolCount: tools.length,
         toolsSha256: sha256Json(tools),
+        ...(additional.length ? {
+            additionalToolCount: additional.reduce((n, t) => n + (t.type === 'namespace' ? t.tools.length : 1), 0),
+            additionalToolsSha256: sha256Json(additional),
+            initialToolsSha256: sha256Json(input[0]?.tools || [])
+        } : {}),
         inputItemCount: input.length,
         inputItemHashes: input.map(sha256Json),
         inputItemTypes: input.map((item) => normalizeText(item?.type)),
@@ -512,6 +515,7 @@ function clearCodexTurnState(promptCacheKey = '') {
     const key = normalizeText(promptCacheKey);
     if (key) codexTurnStateByPromptCacheKey.delete(key);
     else codexTurnStateByPromptCacheKey.clear();
+    require('./codex-cli-contract.cjs').clearDiscoveryHistory(key);
 }
 
 function buildCodexResponsesRequest(settings = {}, payload = {}, messages = []) {
@@ -537,10 +541,19 @@ function buildCodexResponsesRequest(settings = {}, payload = {}, messages = []) 
         payload.prompt_cache_key || payload.promptCacheKey,
         stableCodexPromptCacheKey(converted.instructions, payload.tools)
     );
+    const model = normalizeText(settings.model, DEFAULT_CODEX_MODEL);
+    // GPT-6.2+ renders top-level instructions after input. Project the stable
+    // session prefix on the wire only; never persist a second copy in history.
+    const prefix = directInput && payload.cacheSessionInstructions === true &&
+        /^gpt-6\.(?:2-(?:astra|sol)|3-astra)(?:-\d{4}-\d{2}-\d{2})?$/.test(model) &&
+        converted.instructions;
     const request = {
-        model: normalizeText(settings.model, DEFAULT_CODEX_MODEL),
-        instructions: converted.instructions,
-        input: converted.input,
+        model,
+        instructions: prefix ? '' : converted.instructions,
+        input: prefix ? [
+            { type: 'message', role: 'developer', content: [{ type: 'input_text', text: prefix }] },
+            ...converted.input
+        ] : converted.input,
         tools,
         tool_choice: codexNativeToolChoice(payload),
         parallel_tool_calls: payload.parallel_tool_calls !== false,
@@ -567,7 +580,12 @@ function buildCodexResponsesRequest(settings = {}, payload = {}, messages = []) 
     if (Number.isFinite(maxOutputTokens) && maxOutputTokens > 0) {
         request.max_output_tokens = Math.max(1, Math.min(128000, Math.trunc(maxOutputTokens)));
     }
-    return request;
+    // The fallback key is derived from instructions/tools and can span unrelated sessions.
+    const metadata = payload.client_metadata || payload.clientMetadata;
+    const sessionScoped = Boolean(normalizeText(payload.prompt_cache_key || payload.promptCacheKey) ||
+        normalizeText(metadata?.session_id || metadata?.thread_id));
+    const projected = require('./codex-cli-contract.cjs').projectCli(request, payload.tools, payload.input, sessionScoped);
+    return projected || (supportsFunctions(settings, request) ? projectFunctions(request) : request);
 }
 
 function buildCodexCompactionRequest(settings = {}, payload = {}) {
@@ -656,7 +674,6 @@ async function materializeCodexResponsesImage(source = '') {
 
 async function materializeCodexResponsesImages(request = {}) {
     const nextRequest = JSON.parse(JSON.stringify(request));
-    let imageCount = 0;
     let totalBytes = 0;
     const visitContentItems = async (items = []) => {
         for (const item of Array.isArray(items) ? items : []) {
@@ -665,10 +682,6 @@ async function materializeCodexResponsesImages(request = {}) {
             }
             const source = normalizeText(item.image_url || item.imageUrl || item.url);
             if (item.type === 'input_image' && source) {
-                imageCount += 1;
-                if (imageCount > MAX_CODEX_BRIDGE_IMAGES) {
-                    throw new Error(`Codex bridge image inputs exceed the ${MAX_CODEX_BRIDGE_IMAGES}-image limit.`);
-                }
                 const materialized = await materializeCodexResponsesImage(source);
                 if (materialized.startsWith('data:')) {
                     const base64 = materialized.split(',', 2)[1] || '';
@@ -2496,8 +2509,18 @@ async function callCodexModelBridgeOnce(settings = {}, payload = {}, messages = 
         return processResult;
     }
     const outputItems = codexResponsesCanonicalItems(processResult.outputItems);
-    const toolCalls = normalizeBridgeToolCalls(outputItems
-        .filter((item) => item.type === 'function_call' || item.type === 'custom_tool_call')
+    let dispatchItems;
+    try {
+        dispatchItems = localToolCalls(requestBody, outputItems);
+    } catch (error) {
+        return {
+            ok: false,
+            code: 'invalid_codex_tool_contract',
+            error: error instanceof SyntaxError ? 'Malformed functions.wait arguments' : error.message,
+            usage: normalizeCodexUsage(processResult.usage)
+        };
+    }
+    const toolCalls = normalizeBridgeToolCalls(dispatchItems
         .map((item) => ({
             id: item.call_id || item.id,
             type: item.type === 'custom_tool_call' ? 'custom' : 'function',

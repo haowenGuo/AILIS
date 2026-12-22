@@ -20,9 +20,6 @@ test('desktop closure has explicit evidence for subprocesses and runtime resourc
     for (const file of ['electron/main.cjs', 'electron/preload.cjs', 'electron/ailis-code-mode-worker.cjs',
         'electron/quick-controls-preload.cjs', 'electron/quick-controls-window.cjs',
         'quick-controls.html', 'src/quick-controls.js',
-        'electron/ailis-spoken-reply.cjs', 'electron/r12-performance.mjs',
-        'src/desktop-pet-app.js', 'src/r12-chat-companion.js', 'src/character/fixed-r12.js',
-        'src/character/r12-maid.js', 'src/character/r12-intent-director.js',
         'scripts/mcp-ailis-research-server.cjs', 'scripts/ailis-stockfish-engine.cjs',
         'scripts/ailis-crawl4ai-worker.py', 'scripts/ailis-python-search-worker.py', 'scripts/ailis-ragflow-lite-worker.py',
         'vendor/ragflow-lite/upstream/rag__app__table.py', 'electron/cosyvoice3_tts_worker.py',
@@ -53,9 +50,10 @@ test('each retained file has an acyclic explanation ending at a product entry', 
 
 test('desktop excludes hosted, CLI evaluation, test and legacy demo; other profiles retain their own entry', () => {
     const shipped = desktopFiles();
-    for (const file of ['src/pet-app.js', 'src/rendering/vrm-model-system.js', 'electron/asset-pack-runtime.cjs']) {
-        assert.ok(!report.files.includes(file), file);
-    }
+    const { host, factory } = readManifest().profiles.desktop.periphery;
+    assert.deepEqual(shipped.filter(file => file.startsWith('electron/periphery/')).sort(), [...host].sort());
+    for (const name of factory) assert.ok(report.files.includes('outer/application/' + name));
+    assert.ok(!shipped.some(file => file.startsWith('outer/')), 'factory is an extraResource only');
     for (const file of ['electron/ailis-hosted-runtime.cjs', 'electron/ailis-humanlike-eval.cjs',
         'electron/kokoro_tts_worker.py', 'src/browser-speech-recognition.js', 'Test/app.js', 'index.html'])
         assert.ok(!shipped.includes(file), file);
@@ -99,9 +97,14 @@ test('extraction is create-new, preserves hashes, strips developer scripts and n
     extract(target, { report, includeDist: false });
     const pkg = JSON.parse(fs.readFileSync(path.join(target, 'package.json'), 'utf8'));
     assert.equal(pkg.scripts, undefined); assert.equal(pkg.devDependencies, undefined);
+    const sourcePackage = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    assert.deepEqual(pkg, Object.fromEntries(['name', 'version', 'type', 'main', 'license', 'dependencies']
+        .filter(key => sourcePackage[key] !== undefined).map(key => [key, sourcePackage[key]])));
     assert.ok(!fs.existsSync(path.join(target, 'tests')));
     for (const file of report.files) {
         assert.ok(!fs.lstatSync(path.join(target, file)).isSymbolicLink());
+        // Extraction intentionally writes a runtime-only package, checked above.
+        if (file === 'package.json') continue;
         assert.deepEqual(fs.readFileSync(path.join(target, file)), fs.readFileSync(path.join(ROOT, file)));
     }
     assert.throws(() => extract(target, { report, includeDist: false }), /Refusing to overwrite/);

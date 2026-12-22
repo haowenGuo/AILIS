@@ -121,6 +121,28 @@ test('IPC callback failure closes the cell and late messages cannot overwrite it
     assert.equal(child.sent.length, 1);
 });
 
+test('successful exit waits for buffered output and final IPC message before close', () => {
+    const child = fakeChild();
+    const runtime = new AILISCodeModeRuntime({ dispatchTool: async () => {}, forkWorker: () => child });
+    const cell = runtime.spawnCell({ code: '', profileId: profile() });
+    child.emit('exit', 0, null);
+    assert.equal(cell.completed, false);
+    child.emit('message', { type: 'output', item: { kind: 'text', text: 'proof:32896' } });
+    child.emit('message', { type: 'complete' });
+    child.emit('close', 0, null);
+    assert.equal(cell.outputs[0].text, 'proof:32896');
+    assert.equal(runtime.formatResponse(cell).status, 'completed');
+});
+
+test('clean exit without a completion packet still fails once IPC drains', () => {
+    const child = fakeChild();
+    const runtime = new AILISCodeModeRuntime({ dispatchTool: async () => {}, forkWorker: () => child });
+    const cell = runtime.spawnCell({ code: '', profileId: profile() });
+    child.emit('exit', 0, null);
+    child.emit('close', 0, null);
+    assert.equal(runtime.formatResponse(cell).status, 'failed');
+});
+
 test('late nested tool results after worker exit are not sent to a closed IPC channel', async () => {
     const child = fakeChild();
     let resolveTool;

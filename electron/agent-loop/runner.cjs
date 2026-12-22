@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const { createHash, randomUUID } = require('crypto');
+const { guardedDecision, takeResume } = require('./recovery.cjs');
+const { requireSaved } = require('../ailis-async-writes.cjs');
 const {
     AILIS_CLOUD_PROVIDER,
     callDesktopLlmProvider,
@@ -46,7 +48,10 @@ const {
     truncateMiddleText
 } = require('../ailis-runtime-budget.cjs');
 const {
-    buildMemoryDeveloperMessage,
+    appendMemoryUpdate,
+    appendSessionPersona,
+    isSummaryItem,
+    syncUserSummary,
     buildModelInputContextManager,
     functionCall,
     functionCallOutput,
@@ -77,6 +82,7 @@ const {
     buildToolContext: buildTurnToolContext
 } = require('../ailis-turn-context.cjs');
 const { appendPermissionsUpdate } = require('../ailis-permissions-instructions.cjs');
+const { requestUserInputSpec } = require('../ailis-request-user-input.cjs');
 const {
     executeToolStep
 } = require('../ailis-tool-executor.cjs');
@@ -95,7 +101,8 @@ const {
     createExecWaitToolSpec
 } = require('../codex-code-mode-protocol.cjs');
 const {
-    AILISContextCompiler
+    AILISContextCompiler,
+    MemoryContext
 } = require('../ailis-context-compiler.cjs');
 const {
     buildOptimizationShadowTelemetry,
@@ -261,7 +268,7 @@ const AGENT_TOOL_CATALOG = Object.freeze([
     Object.freeze({ id: 'mcp_bridge', label: 'mcp_bridge', summary: 'MCP 管理与发现入口：列 server、健康检查、搜索 direct MCP tool specs、读 resources/prompts；普通任务使用 mcp__server__tool。' }),
     Object.freeze({ id: 'capability_manager', label: 'capability_manager', summary: '能力注册、安装、外部工具批量暴露、Contract 编译/验收、Skill 生成、回滚和已审批修复执行。' }),
     Object.freeze({ id: 'self_debugger', label: 'self_debugger', summary: 'AILIS 自身 bug 的专用排查协议：建案、收集运行资料、诊断、提补丁和验证。' }),
-    Object.freeze({ id: 'self_evolution', label: 'self_evolution', summary: '通过对话和任务执行分析用户偏好、工具瓶颈、能力缺口，并生成可审批的自我优化提案。' })
+    Object.freeze({ id: 'self_evolution', label: 'self_evolution', summary: '对话修改 AILIS 界面和 Harness：创建独立源码候选、读写、构建测试、请求用户预览及确认切换；支持安装版和版本恢复。也可分析偏好与能力提案。' })
 ]);
 const VISION_NATIVE_TOOL_NAME = 'vision_capture_context';
 const CAPABILITY_ID_ALIASES = new Map([
@@ -1420,12 +1427,6 @@ function buildAgentContextBudgetConfig(settings = {}, requestContext = {}, token
             tokenInfo?.inputTokens,
             tokenInfo?.input_tokens
         ]),
-        maxInputImages: Math.max(1, Math.min(8, Math.trunc(firstPositiveNumber([
-            requestContext.maxInputImages,
-            requestContext.max_input_images,
-            settings.maxInputImages,
-            settings.max_input_images
-        ], 8)))),
         contextWindowSource: contextWindow.source
     };
 }
@@ -3322,10 +3323,10 @@ function buildSelfDebuggerSkillText() {
 function buildSelfEvolutionSkillText() {
     return [
         'SELF EVOLUTION SKILL：用于用户通过对话或任务执行要求 AILIS 优化自己、学习长期偏好、修复 Tool/MCP/Skill 卡点、补齐复杂任务能力、或改进前端/人物渲染体验。',
-        '协议：先用 self_evolution.analyze 汇总近期偏好、工具瓶颈和能力缺口，生成可审查提案；再用自然语言向用户说明提案、依据、风险和建议动作。',
-        '边界：不要把用户引导到控制面板；不要直接裸改自身代码。代码、前端架构、人物渲染或工具链修复应由 self_evolution 生成提案，再联动 self_debugger/capability_manager 检查、验证和应用。',
+        '用户要求修改程序时：get_environment 检查安装能力；create_change(taskText,title,previewPage) 创建独立候选；read_change_file/search_change 读实际源码；patch_change 写入补丁；validate_change 构建并运行候选 tests；request_apply 在聊天展示预览和应用入口。继续修改时沿用 changeId。',
+        '边界：不直接修改安装目录、app.asar 或版本激活记录。预览只验证界面，不具备宿主工具权限。应用与重启必须由用户点击并在原生弹窗确认；Harness 修改必须完成官方固定十题 baseline/candidate 回归。没有验证成功就不能声称已生效。request_rollback 请求恢复上一版程序，不回滚记忆和用户文件。',
         '可见表达：不要把 proposal JSON 原样甩给用户；要解释为“我发现了什么、为什么这是瓶颈、风险是什么、下一步要不要我应用”。',
-        'self_evolution action：schema/analyze/list_proposals/get_proposal/mark_proposal/apply_proposal。'
+        '只分析偏好、工具瓶颈、能力缺口时，可用 analyze/list_proposals/get_proposal/mark_proposal/apply_proposal；这类提案不等于已完成程序修改。'
     ].join('\n');
 }
 
@@ -4474,6 +4475,11 @@ function agentStepNeedsConfirmation(step) {
     if (step.tool === VISION_TOOL_ID) {
         return false;
     }
+    if (step.tool === 'local_computer') {
+        // The tenant Hub and native connector enforce the locally approved grant.
+        // This delegates only this tool's consent, not approval for server tools.
+        return false;
+    }
     if (step.tool === 'computer') {
         const action = normalizeToolAction(step.args?.action || step.args?.operation || step.args?.intent);
         return COMPUTER_MUTATING_ACTIONS.has(action);
@@ -4506,7 +4512,7 @@ function agentStepNeedsConfirmation(step) {
     ].includes(toolId)) {
         return false;
     }
-    if (step.tool === 'update_plan') {
+    if (step.tool === 'update_plan' || step.tool === 'request_user_input') {
         return false;
     }
     if (step.tool === 'mcp_bridge') {
@@ -5174,6 +5180,15 @@ function isTerminalAgentDecisionFailure(decision = {}) {
 function describeTerminalAgentDecisionFailure(decision = {}) {
     const status = normalizeText(decision?.status, 'provider_error');
     const error = normalizeText(decision?.error, status);
+    if (Number(decision.httpStatus) === 429 && decision.details?.quotaCode) {
+        return {
+            status: 'provider_error',
+            intent: 'llm_quota_limited',
+            source: 'llm_quota_limited',
+            nextAction: '等待额度恢复后继续当前任务',
+            displayText: error
+        };
+    }
     if (status === 'timeout') {
         return {
             status: 'timeout',
@@ -5404,6 +5419,7 @@ function normalizeNativeToolSpec(spec = {}) {
     if (!isValidNativeToolName(name)) {
         return null;
     }
+    if (name === 'request_user_input') return cloneJson(requestUserInputSpec);
     const parameters = source.parameters || source.input_schema || source.inputSchema || {
         type: 'object',
         additionalProperties: true,
@@ -6092,6 +6108,9 @@ function buildAgentDirectToolSpecs(
     }
     const modelVisibleSpecs = gateway?.gatewayToolRuntimeRegistry?.modelVisibleSpecs?.() || [];
     const suppressedCoreTools = collectTemporarilySuppressedCoreDirectTools(stepResults, requestContext);
+    if (!gateway?.taskInteraction || requestContext.userInputEnabled !== true) {
+        suppressedCoreTools.add('request_user_input');
+    }
     const rawVisionSpec = gateway?.gatewayToolRuntimeRegistry?.definition?.(VISION_TOOL_ID)?.spec;
     const visionSpec = rawVisionSpec
         ? { ...rawVisionSpec, name: VISION_NATIVE_TOOL_NAME, x_ailis_dispatch_tool: VISION_TOOL_ID }
@@ -6126,6 +6145,7 @@ function buildAgentDirectToolSpecs(
         const toolId = canonicalDirectToolId(spec.name || spec.function?.name);
         if (
             toolId === PERSONA_HANDOFF_TOOL_ID ||
+            (toolId === 'local_computer' && !requestContext.localConnectorLease) ||
             toolId === TASK_ROUTE_TOOL_NAME ||
             toolId === TASK_VERIFY_TOOL_ID ||
             (toolId === 'task_goal' && !taskAgentWantsGoalTool(requestContext)) ||
@@ -6136,12 +6156,15 @@ function buildAgentDirectToolSpecs(
         }
         pushUniqueNativeToolSpec(specs, seen, spec);
     }
+    const discovered = new Set();
     for (const spec of buildDynamicDirectToolSpecsFromObservations(stepResults, gateway)) {
         const toolId = canonicalDirectToolId(spec.name || spec.function?.name);
         if (suppressedCoreTools.has(toolId)) {
             continue;
         }
+        const previous = specs.length;
         pushUniqueNativeToolSpec(specs, seen, spec);
+        if (specs.length > previous) discovered.add(specs.at(-1).name);
     }
     if (taskAgentNeedsPermissionTool(stepResults, requestContext)) {
         const permissionSpec = gateway?.gatewayToolRuntimeRegistry?.definition?.('request_permissions')?.spec;
@@ -6152,7 +6175,11 @@ function buildAgentDirectToolSpecs(
         ? Math.max(1, Math.min(Math.floor(requestedLimit), 40))
         : 16;
     const directSpecialToolIds = new Set([
+        'request_user_input',
         'tool_search',
+        // Keep the paired computer outside generic code-mode approval. Its native
+        // task grant must reach this exact dispatch, without approving all exec tools.
+        'local_computer',
         TASK_ROUTE_TOOL_NAME,
         TASK_VERIFY_TOOL_ID,
         'request_permissions'
@@ -6168,8 +6195,19 @@ function buildAgentDirectToolSpecs(
     });
     const nestedToolRouter = buildToolRouterFromModelVisibleSpecs(nestedToolSpecs, { limit });
     const directSpecialRouter = buildToolRouterFromModelVisibleSpecs(directSpecialSpecs);
+    const nested = [...nestedToolRouter.modelVisibleSpecs()];
+    if (gateway?.recallScope?.getStore() && isUnifiedAgentRole(resolveAgentRuntimeRole({}, requestContext)) &&
+        resolveMemoryPolicy({}, requestContext) !== 'disabled') {
+        const { memoriesForTurn } = require('../ailis-memory-files.cjs');
+        nested.push(memoriesForTurn(gateway.recallScope.getStore().summaryTrace.writable));
+    }
+    if (requestContext.cliContractProvider === 'codex-model-bridge') {
+        const cli = require('../codex-cli-contract.cjs').cliSpecs(gateway, nested,
+            directSpecialRouter.modelVisibleSpecs(), suppressedCoreTools, discovered);
+        if (cli) return cli;
+    }
     return [
-        createExecToolSpec(nestedToolRouter.modelVisibleSpecs()),
+        createExecToolSpec(nested),
         createExecWaitToolSpec(),
         ...directSpecialRouter.modelVisibleSpecs()
     ];
@@ -6781,14 +6819,20 @@ function parseResponseItemJson(item = {}) {
     }
 }
 
-function latestRuntimeEnvironmentFromContext(contextManager) {
+function findLastContextItem(contextManager, test) {
+    return typeof contextManager?.findLastItem === 'function'
+        ? contextManager.findLastItem(test)
+        : (contextManager?.rawItems?.() || []).findLast(test);
+}
+
+function findLastContextPayload(contextManager, test) {
     let latest = null;
-    for (const item of contextManager?.rawItems?.() || []) {
+    findLastContextItem(contextManager, (item) => {
         const payload = parseResponseItemJson(item);
-        if (payload?.runtime_environment && typeof payload.runtime_environment === 'object') {
-            latest = payload.runtime_environment;
-        }
-    }
+        if (!test(payload)) return false;
+        latest = payload;
+        return true;
+    });
     return latest;
 }
 
@@ -6801,9 +6845,31 @@ function appendRuntimeEnvironmentUpdate(contextManager, runtimeEnvironment = nul
     ) {
         return { appended: false, mode: 'unavailable' };
     }
-    const previous = latestRuntimeEnvironmentFromContext(contextManager);
-    if (previous && canonicalJsonText(previous) === canonicalJsonText(runtimeEnvironment)) {
-        return { appended: false, mode: 'unchanged' };
+    let previous = null;
+    let clock = null;
+    findLastContextItem(contextManager, (item) => {
+        if (item.type === 'compaction') return true;
+        if (item.role !== 'developer') return false;
+        const value = parseResponseItemJson(item);
+        if (value?.type === 'runtime_clock_update') clock ??= value.clock;
+        if (!value?.runtime_environment || typeof value.runtime_environment !== 'object') return false;
+        previous = value.runtime_environment;
+        return true;
+    });
+    if (previous) {
+        const split = ({ current_date, current_time, current_datetime, ...host }) => ({
+            host, clock: canonicalJsonValue({ current_date, current_time, current_datetime })
+        });
+        const before = split(previous);
+        const after = split(runtimeEnvironment);
+        if (canonicalJsonText(before.host) === canonicalJsonText(after.host)) {
+            if (canonicalJsonText(clock ?? before.clock) === canonicalJsonText(after.clock)) {
+                return { appended: false, mode: 'unchanged' };
+            }
+            const update = { type: 'runtime_clock_update', clock: after.clock };
+            contextManager.recordItems([responseMessage('developer', JSON.stringify(update))]);
+            return { appended: true, mode: 'clock' };
+        }
     }
     const payload = {
         type: previous ? 'runtime_environment_update' : 'runtime_environment',
@@ -6884,6 +6950,10 @@ function buildLlmAgentDirectToolPrompt({
     contextManager = null,
     toolSummary = '',
     memoryContext = '',
+    appendOnlyMemory = false,
+    sessionPersona = '',
+    userSummary = null,
+    summaryBoundary = false,
     fileAttachments = [],
     modelImageAttachments = [],
     externalToolExposure = null,
@@ -6996,7 +7066,9 @@ function buildLlmAgentDirectToolPrompt({
             message: unifiedMode && suppressCurrentUserMessage ? '' : message,
             messageHistory: modelMessageHistory,
             toolOutputs: stepResults,
-            memoryContext,
+            memoryContext: unifiedMode ? '' : memoryContext,
+            sessionPersona: unifiedMode && appendOnlyMemory ? sessionPersona : '',
+        userSummary: unifiedMode && appendOnlyMemory ? userSummary : null,
             fileAttachments: getAttachedFilesPromptObject(fileAttachments),
             modelImageAttachments: activeModelImageAttachments,
             runtimeEnvironment,
@@ -7008,32 +7080,28 @@ function buildLlmAgentDirectToolPrompt({
             ephemeralDeveloperMessage: '',
             suppressCurrentUserMessage
     });
-    const runtimeEnvironmentProjection = persistentTaskAgentSession || persistentPersonaSession
+    let runtimeEnvironmentProjection = persistentTaskAgentSession || persistentPersonaSession
         ? appendRuntimeEnvironmentUpdate(activeContextManager, runtimeEnvironment)
         : null;
     let permissionsProjection = appendPermissionsUpdate(activeContextManager, permissionContext);
+    const appendSessionContext = () => appendOnlyMemory
+        ? appendSessionPersona(activeContextManager, sessionPersona)
+        : appendMemoryUpdate(activeContextManager, memoryContext);
     if (unifiedMode) {
-        // New snapshots are appended, never spliced into the cached prefix.
-        const memoryItem = buildMemoryDeveloperMessage(memoryContext);
-        const latestMemoryItem = [...activeContextManager.rawItems()].reverse().find((item) =>
-            item?.role === 'developer' && item?.content?.some((part) =>
-                String(part.text || '').startsWith('<memory_context>'))
-        );
-        if (memoryItem && canonicalJsonText(memoryItem.content) !== canonicalJsonText(latestMemoryItem?.content)) {
-            activeContextManager.recordItems([memoryItem]);
-        }
+        if (contextManager) syncUserSummary(activeContextManager, userSummary, summaryBoundary);
+        appendSessionContext();
         const attachedFiles = getAttachedFilesPromptObject(fileAttachments);
-        const latestFiles = [...activeContextManager.rawItems()].reverse()
-            .map(parseResponseItemJson).find((value) => Array.isArray(value?.attached_files))?.attached_files;
-        if (attachedFiles.length && canonicalJsonText(attachedFiles) !== canonicalJsonText(latestFiles)) {
-            activeContextManager.recordItems([responseMessage('developer', JSON.stringify({
-                type: 'context', attached_files: attachedFiles
-            }))]);
+        if (attachedFiles.length) {
+            const latestFiles = findLastContextPayload(activeContextManager, (value) => Array.isArray(value?.attached_files))?.attached_files;
+            if (canonicalJsonText(attachedFiles) !== canonicalJsonText(latestFiles)) {
+                activeContextManager.recordItems([responseMessage('developer', JSON.stringify({
+                    type: 'context', attached_files: attachedFiles
+                }))]);
+            }
         }
         if (ephemeralDeveloperMessage) {
             const packet = { type: 'unified_turn_context', turn_id: turnId, text: ephemeralDeveloperMessage };
-            const latest = [...activeContextManager.rawItems()].reverse().map(parseResponseItemJson)
-                .find((value) => value?.type === 'unified_turn_context');
+            const latest = findLastContextPayload(activeContextManager, (value) => value?.type === 'unified_turn_context');
             if (canonicalJsonText(packet) !== canonicalJsonText(latest)) {
                 activeContextManager.recordItems([responseMessage('developer', JSON.stringify(packet))]);
             }
@@ -7049,13 +7117,16 @@ function buildLlmAgentDirectToolPrompt({
         current_request: normalizeText(message),
         delegated_task: normalizeText(message)
     } : null;
-    const contextHasImageInput = activeModelImageAttachments.length > 0 ||
-        (activeContextManager.rawItems?.() || []).some((item) => (
+    const hasImageInput = (item) => (
             item?.type === 'message' &&
             Array.isArray(item.content) &&
             item.content.some((part) => part?.type === 'input_image')
-        ) || responseItemOutputImages(item, { materializeLocalImages: false }).length > 0);
+        ) || responseItemOutputImages(item, { materializeLocalImages: false }).length > 0;
+    const contextHasImageInput = activeModelImageAttachments.length > 0 ||
+        (typeof activeContextManager.anyItem === 'function' ? activeContextManager.anyItem(hasImageInput) :
+            (activeContextManager.rawItems?.() || []).some(hasImageInput));
     const contextPackageOptions = {
+        appendOnlyMemory,
         model,
         provider,
         reasoningEffort,
@@ -7075,8 +7146,7 @@ function buildLlmAgentDirectToolPrompt({
         inputModalities: contextHasImageInput ? ['text', 'input_image'] : ['text'],
         toolSummary,
         toolSchemas: tools,
-        budgetConfig: contextBudgetConfig,
-        maxInputImages: contextBudgetConfig.maxInputImages
+        budgetConfig: contextBudgetConfig
     };
     let contextPackage = activeContextManager.forPromptPackage(contextPackageOptions);
     let semanticCompaction = null;
@@ -7085,8 +7155,13 @@ function buildLlmAgentDirectToolPrompt({
         // Local fallback compaction may replace the permission message along with history.
         // Native/portable provider compaction goes through this builder again as well.
         const restoredPermissions = appendPermissionsUpdate(activeContextManager, permissionContext);
-        if (restoredPermissions.appended) {
-            permissionsProjection = restoredPermissions;
+        const restoredEnvironment = appendRuntimeEnvironmentUpdate(activeContextManager, runtimeEnvironment);
+        const restoredMemory = unifiedMode && appendSessionContext();
+        const restoredSummary = unifiedMode && semanticCompaction.compacted &&
+            syncUserSummary(activeContextManager, userSummary, true);
+        if (restoredPermissions.appended) permissionsProjection = restoredPermissions;
+        if (restoredEnvironment.appended) runtimeEnvironmentProjection = restoredEnvironment;
+        if (restoredPermissions.appended || restoredEnvironment.appended || restoredMemory || restoredSummary) {
             semanticCompaction.packageAfter = activeContextManager.forPromptPackage(contextPackageOptions);
         }
         contextPackage = semanticCompaction.packageAfter;
@@ -7107,6 +7182,7 @@ function buildLlmAgentDirectToolPrompt({
     const requestPayload = Prompt.toRequestPayload(prompt);
     return {
         instructions: requestPayload.instructions,
+        cacheSessionInstructions: unifiedMode,
         input: requestPayload.input,
         tools: requestPayload.tools,
         prompt,
@@ -7130,9 +7206,7 @@ function buildLlmAgentDirectToolPrompt({
         toolOutputChars,
         stats: {
             input_items: requestPayload.input.length,
-            context_history_items: typeof activeContextManager.rawItems === 'function'
-                ? activeContextManager.rawItems().length
-                : requestPayload.input.length,
+            context_history_items: activeContextManager.itemCount ?? activeContextManager.rawItems?.().length ?? requestPayload.input.length,
             function_call_outputs: requestPayload.input.filter((item) => item?.type === 'function_call_output').length,
             tool_search_outputs: requestPayload.input.filter((item) => item?.type === 'tool_search_output').length,
             task_session_state_projection: null,
@@ -7150,9 +7224,8 @@ function appendUserInputToContextManager(contextManager, text = '') {
     if (!contextManager || !normalized || typeof contextManager.recordItems !== 'function') {
         return false;
     }
-    const latestConversationItem = [...(contextManager.rawItems?.() || [])]
-        .reverse()
-        .find((item) => item?.type === 'message' && ['user', 'assistant'].includes(item?.role));
+    const latestConversationItem = findLastContextItem(contextManager, (item) =>
+        item?.type === 'message' && ['user', 'assistant'].includes(item?.role));
     const latestUserText = latestConversationItem?.role === 'user'
         ? latestConversationItem.content
         ?.map((part) => normalizeText(part?.text || part?.content))
@@ -8179,6 +8252,9 @@ class AILISAgentRunner {
         if (resolveMemoryPolicy(request, request?.context || {}) === 'disabled') {
             return '';
         }
+        if (this.gateway.appendOnlyMemory && (contextMode === 'unified' || contextMode === 'task_agent')) {
+            return new MemoryContext({ contextMode });
+        }
         const explicitMemoryContext = normalizeExplicitMemoryContext(
             request?.memoryContext ||
                 request?.memory_context ||
@@ -8240,13 +8316,15 @@ class AILISAgentRunner {
         }
     }
 
-    recordMemoryTurn({ request = {}, result = {}, message = '', sessionId = 'main', source = 'agent' } = {}) {
+    async recordMemoryTurn({ request = {}, result = {}, message = '', sessionId = 'main', source = 'agent' } = {}) {
+        const appendOnly = this.gateway.appendOnlyMemory;
+        const writeTurn = !appendOnly && (this.memoryRuntime?.recordTurnAsync || this.memoryRuntime?.recordTurn);
         if (
             request?.context?.unifiedGatewayOwnsFinalization === true ||
             request.classifyOnly === true ||
             request?.context?.personaDraft === true ||
             request?.context?.personaRenderOnly === true ||
-            !this.memoryRuntime?.recordTurn
+            (!appendOnly && !writeTurn)
         ) {
             return;
         }
@@ -8264,7 +8342,7 @@ class AILISAgentRunner {
                 : Array.isArray(request.attachments)
                     ? request.attachments
                     : [];
-            const recorded = this.memoryRuntime.recordTurn({
+            const recorded = writeTurn && requireSaved(await writeTurn.call(this.memoryRuntime, {
                 sessionId,
                 userMessage: message,
                 assistantMessage: result.displayText || result.finalAnswer || result.error || '',
@@ -8272,9 +8350,11 @@ class AILISAgentRunner {
                 result,
                 messageHistory: history,
                 attachments
-            });
-            if (recorded?.ok) {
-                this.gateway.rawMemoryLedger?.recordChatTurn?.({
+            }), 'AILIS memory turn');
+            if (appendOnly || recorded?.ok) {
+                const ledger = this.gateway.rawMemoryLedger;
+                const writeRawTurn = ledger?.recordChatTurnAsync || ledger?.recordChatTurn;
+                const raw = requireSaved(await writeRawTurn?.call(ledger, {
                     sessionId,
                     source,
                     requestPayload: {
@@ -8288,14 +8368,26 @@ class AILISAgentRunner {
                         content: result.displayText || result.finalAnswer || result.error || ''
                     },
                     durationMs: Number(result.durationMs) || null
-                });
-                this.gateway.scheduleProfileCurationSoon?.('agent_turn_recorded');
+                }), 'Raw memory turn');
+                if (appendOnly && !raw?.ok) return;
+                if (source === 'unified_agent' && this.gateway.memorySummary && result.ok === true &&
+                    result.status === 'completed' && !request.dryRun && !result.deferAssistantCommit) {
+                    const trace = this.gateway.activeUnifiedTurns.get(sessionId)?.summaryTrace;
+                    if (trace && !trace.private) {
+                        this.gateway.memorySummary.capture({
+                            epoch: trace.epoch, compacted: trace.compacted, entry: raw.entry,
+                            users: [message, ...trace.additions],
+                            assistant: result.displayText || result.finalAnswer || ''
+                        });
+                    }
+                }
+                if (!appendOnly) this.gateway.scheduleProfileCurationSoon?.('agent_turn_recorded');
                 this.gateway.emitGatewayEvent?.('agent.memory.recorded', {
                     sessionId,
-                    eventId: recorded.event?.id,
+                    eventId: appendOnly ? raw.entry?.id : recorded.event?.id,
                     source,
-                    tags: recorded.event?.tags || [],
-                    importance: recorded.event?.importance
+                    tags: recorded?.event?.tags || [],
+                    importance: recorded?.event?.importance
                 });
             }
         } catch (error) {
@@ -8303,6 +8395,7 @@ class AILISAgentRunner {
                 sessionId,
                 error: error?.message || String(error)
             });
+            throw error;
         }
     }
 
@@ -8656,7 +8749,9 @@ class AILISAgentRunner {
         );
         const collaborationToolContext = isCollaborationTool(step) && inheritedLlmSettings
             ? { ...toolContext, llmSettings: inheritedLlmSettings }
-            : toolContext;
+            : directToolId === 'list_agent_models' && inheritedLlmSettings
+                ? { ...toolContext, llmSettings: { model: inheritedLlmSettings.model, reasoningEffort: inheritedLlmSettings.reasoningEffort } }
+                : toolContext;
         const sharedSessionHistory = directToolId === PERSONA_HANDOFF_TOOL_ID
             ? (Array.isArray(request?.messageHistory) ? request.messageHistory : [])
                 .filter((entry) => entry && ['user', 'assistant'].includes(entry.role))
@@ -8693,7 +8788,7 @@ class AILISAgentRunner {
                       request?.context?.deferTaskHandoff === true
               }
             : collaborationToolContext;
-        const agentWaitTimeoutMs = directToolId === 'wait_agent'
+        const agentWaitTimeoutMs = directToolId === 'sleep' ? Number(step.args?.duration_ms) : directToolId === 'wait_agent'
             ? Number(step.args?.timeout_ms)
             : 0;
         const taskHandoffTimeoutMs = directToolId === PERSONA_HANDOFF_TOOL_ID
@@ -8719,16 +8814,19 @@ class AILISAgentRunner {
             }
             : request;
         const effectiveToolCallTimeoutMs = Number(effectiveRequest?.timeoutMs || 0);
-        const codeModeToolContext = normalizeText(step.codeModeProfileId)
+        const scopedToolContext = normalizeText(step.codeModeProfileId)
             ? { ...effectiveToolContext, codeModeProfileId: normalizeText(step.codeModeProfileId) }
             : effectiveToolContext;
+        const codeModeToolContext = this.gateway.recallScope?.getStore() && ['exec', 'exec_wait'].includes(directToolId)
+            ? { ...scopedToolContext, recallCallId: step.nativeToolCall?.id || step.id }
+            : scopedToolContext;
         const finalToolContext = isCollaborationTool(step) && effectiveToolCallTimeoutMs > 0
             ? {
                 ...codeModeToolContext,
                 timeoutMs: Math.max(Number(codeModeToolContext?.timeoutMs || 0), effectiveToolCallTimeoutMs)
             }
             : codeModeToolContext;
-        return await executeToolStep({
+        const perform = () => executeToolStep({
             gateway: this.gateway,
             runId,
             sessionId: finalToolContext.sessionId || finalToolContext.sessionKey,
@@ -8738,6 +8836,9 @@ class AILISAgentRunner {
             iteration,
             planner: 'llm-agentic-executor'
         });
+        return inheritedLlmSettings?.provider === 'codex-model-bridge'
+            ? require('../codex-cli-runtime.cjs').withControlStep(this.gateway, runId, directToolId, perform)
+            : perform();
     }
 
     async executeConfirmedPlan({ request, pendingPlan, sessionId, requestContext, startedAt, runId }) {
@@ -9156,12 +9257,14 @@ class AILISAgentRunner {
             message
         );
         const turnInputs = [currentTurnRequest];
+        // Keep one host clock per turn, including repeated tool steps. Reuse it
+        // if compaction removes the original environment halfway through a turn.
+        let sessionEnvironment;
         let modelInputContextManager = restoreModelInputContextManagerFromCheckpoint(initialContextManagerCheckpoint);
         if (modelInputContextManager && request.suppressCurrentUserMessage !== true &&
             requestContext.suppressCurrentUserMessage !== true) {
             appendUserInputToContextManager(modelInputContextManager, currentTurnRequest);
         }
-        let runtimeEnvironmentNeedsRecording = true;
         const includedClientMessageIds = [];
         const receivePendingTurnInputs = (iteration, phase = 'before_round') => {
             const pendingInputs = this.drainRunInputs(runId);
@@ -9200,6 +9303,19 @@ class AILISAgentRunner {
             emailProfiles = requestContext.emailProfiles || {};
         }
         const agentContextMode = resolveAgentContextMode(request, requestContext);
+        const appendOnlyMemory = this.gateway.appendOnlyMemory === true;
+        const sessionPersona = appendOnlyMemory && agentContextMode === 'unified' &&
+            resolveMemoryPolicy(request, requestContext) !== 'disabled'
+            ? this.memoryRuntime?.getSessionPersona?.() || '' : '';
+        const summaryStore = appendOnlyMemory && agentContextMode === 'unified' &&
+            resolveMemoryPolicy(request, requestContext) !== 'disabled' ? this.gateway.memorySummary : null;
+        const summaryOwner = summaryStore && this.gateway.activeUnifiedTurns.get(sessionId);
+        const summaryTrace = summaryOwner?.runId === runId ? summaryOwner?.summaryTrace : null;
+        const userSummary = summaryStore?.snapshot() || null;
+        if (userSummary) userSummary.recallEnabled = Boolean(summaryTrace && this.gateway.recallScope?.getStore() === summaryOwner);
+        const hierarchy = !appendOnlyMemory && agentContextMode === 'unified' && resolveMemoryPolicy(request, requestContext) === 'read_write'
+            ? this.gateway.hierarchicalUserMemory : null;
+        const hierarchyEpoch = hierarchy?.state.epoch;
         const memoryContext = this.compileMemoryContext({
             sessionId,
             message,
@@ -9215,7 +9331,8 @@ class AILISAgentRunner {
         let initialModelInputCheckpointPublished = false;
         const completedSubagentNotifications = [];
         const invalidDecisionHistory = [];
-        const legacyAgentMailboxEnabled = requestContext.enableLegacyAgentMailbox === true;
+        const legacyAgentMailboxEnabled = requestContext.enableLegacyAgentMailbox === true ||
+            (settings.provider === 'codex-model-bridge' && require('../codex-cli-contract.cjs').enabled());
         const pauseAfterRound = async ({ iteration, reason = 'round_completed', decision = null, step = null } = {}) => {
             if (!debugBreakAfterRound) {
                 return null;
@@ -9307,6 +9424,8 @@ class AILISAgentRunner {
             }
             receivePendingTurnInputs(iteration);
             const decisionSettings = resolveAgentDecisionSettings(settings, requestContext);
+            const toolRequest = decisionSettings.provider === 'codex-model-bridge' &&
+                require('../codex-cli-contract.cjs').enabled() ? { ...request, llmSettings: decisionSettings } : request;
             const modelImageAttachments = isTaskAgentRole(agentRuntimeRole) || isUnifiedAgentRole(agentRuntimeRole)
                 ? buildDirectModelImageAttachments(fileAttachments, decisionSettings)
                 : [];
@@ -9356,6 +9475,7 @@ class AILISAgentRunner {
                 stepResults,
                 requestContext: {
                     ...requestContext,
+                    cliContractProvider: decisionSettings.provider,
                     agentRole: agentRuntimeRole,
                     taskCompactPrompt
                 }
@@ -9420,6 +9540,9 @@ class AILISAgentRunner {
                 iteration
             });
             const commonPromptArgs = {
+                appendOnlyMemory,
+                sessionPersona,
+                userSummary,
                 turnId: runId,
                 message: currentTurnRequest,
                 model: normalizeText(decisionSettings.model),
@@ -9442,7 +9565,7 @@ class AILISAgentRunner {
                 fileAttachments,
                 modelImageAttachments,
                 externalToolExposure,
-                runtimeEnvironment: runtimeEnvironmentNeedsRecording ? runtimeEnvironment : null,
+                runtimeEnvironment: sessionEnvironment ??= runtimeEnvironment,
                 permissionContext: {
                     ...buildToolContext(
                         approved ? { ...requestContext, approved: true } : requestContext,
@@ -9516,8 +9639,10 @@ class AILISAgentRunner {
                 const packageBefore = directModelInputPrompt.contextPackage;
                 const compactionStartedAt = Date.now();
                 const providerCompaction = await compactDesktopLlmProvider(decisionSettings, {
+                    userMemorySummaryInstructions: hierarchy?.getCompactionInstructions(),
                     instructions: directModelInputPrompt.instructions,
-                    input: directModelInputPrompt.input,
+                    input: directModelInputPrompt.input.filter(item => !isSummaryItem(item) &&
+                        !summaryTrace?.reads?.has(item.call_id || item.callId || item.id)),
                     tools: directModelInputPrompt.tools || directToolSpecs,
                     parallel_tool_calls: parallelToolCalls,
                     // Use the same request overrides as ordinary decisions.
@@ -9557,6 +9682,7 @@ class AILISAgentRunner {
                     );
                     directModelInputPrompt = buildLlmAgentDirectToolPrompt({
                         ...commonPromptArgs,
+                        summaryBoundary: true,
                         contextManager: modelInputContextManager,
                         modelImageAttachments: [],
                         unrestrictedToolExecution:
@@ -9566,6 +9692,14 @@ class AILISAgentRunner {
                     });
                     const portableSemanticMemory =
                         providerCompaction.providerMessage?.transport === 'portable_semantic_summary';
+                    if (hierarchy && portableSemanticMemory && providerCompaction.summary) {
+                        this.gateway.recordHierarchicalCompaction({
+                            epoch: hierarchyEpoch, sessionId, summary: providerCompaction.summary,
+                            responseId: providerCompaction.responseId || '',
+                            budgetReport: packageBefore.budgetReport,
+                            mode: providerCompaction.providerMessage.transport
+                        });
+                    }
                     directModelInputPrompt.semanticCompaction = {
                         compacted: true,
                         mode: portableSemanticMemory
@@ -9608,7 +9742,6 @@ class AILISAgentRunner {
                     }
                 }
             }
-            runtimeEnvironmentNeedsRecording = false;
             modelInputContextManager = directModelInputPrompt.contextManager || modelInputContextManager;
             if (
                 (!initialModelInputCheckpointPublished || isUnifiedAgentRole(agentRuntimeRole)) &&
@@ -9649,6 +9782,7 @@ class AILISAgentRunner {
             };
             previousModelInputFingerprint = modelInputFingerprint;
             if (directModelInputPrompt.semanticCompaction?.compacted) {
+                if (summaryTrace) summaryTrace.compacted = true;
                 await appendRuntimeItem({
                     type: 'agent.context_compaction',
                     status: 'completed',
@@ -9772,6 +9906,7 @@ class AILISAgentRunner {
                       })
                     : undefined,
                 instructions: directModelInputPrompt.instructions,
+                cacheSessionInstructions: directModelInputPrompt.cacheSessionInstructions,
                 input: directModelInputPrompt.input,
                 tools: directModelInputPrompt.tools || directToolSpecs,
                 toolChoice: directToolChoice,
@@ -9813,18 +9948,25 @@ class AILISAgentRunner {
                     parallel_tool_calls: decisionPayload.parallel_tool_calls === true
                 }
             });
+            if (summaryTrace) summaryTrace.additions = turnInputs.slice(1);
             if (includedClientMessageIds.length) this.gateway.emitGatewayEvent?.('agent.input.included', {
                 runId, sessionId, iteration, clientMessageIds: includedClientMessageIds.splice(0)
             });
             // ── Round 3/5：调用大模型，得到本轮语义决策 ───────────────────────
             // 模型可以选择 final、blocked、load_context、单工具或并行工具调用。
             // Harness 只验证格式、权限和预算，不会替模型改写任务语义。
-            let decision = await callLlmAgentDirectToolDecision(decisionSettings, decisionPayload, {
+            const decide = () => callLlmAgentDirectToolDecision(decisionSettings, decisionPayload, {
                 hasToolHistory: stepResults.length > 0 || events.some((event) => event?.type === 'tool_result'),
                 modelTransportRetryAttempts: request.modelTransportRetryAttempts,
                 modelTransportRecoveryBudgetMs: request.modelTransportRecoveryBudgetMs,
                 modelTransportRecoveryDeadlineMs: request.modelTransportRecoveryDeadlineMs
             });
+            let decision = requestContext.hostedRuntime === true && iteration > 0 && stepResults.length
+                ? await guardedDecision(runId, sessionId, () => ({
+                    iteration, message: currentTurnRequest, events, steps: stepResults,
+                    checkpoint: contextManagerCheckpoint()
+                }), decide)
+                : await decide();
             const commitsVisibleAssistantText = Boolean(
                 decision.ok === true &&
                 decision.action === 'final' &&
@@ -10717,7 +10859,7 @@ class AILISAgentRunner {
                                   }
                                 : {})
                         },
-                        request,
+                        request: toolRequest,
                         iteration
                     });
                     const parallelStepResults = [];
@@ -11089,7 +11231,7 @@ class AILISAgentRunner {
                           }
                         : {})
                 },
-                request,
+                request: toolRequest,
                 iteration
             });
             stepResults.push(stepResult);
@@ -11328,7 +11470,20 @@ class AILISAgentRunner {
 
     }
 
+    unavailableApproval(runId, sessionId, status = 'approval_unavailable') {
+        const displayText = status === 'approval_store_error'
+            ? '审批状态未能保存，本次没有执行工具。请检查存储后重试。'
+            : '本会话没有这条待确认操作，可能已经处理或过期。本次没有执行工具。';
+        return { ok: false, status, runId, sessionId, executionRequired: false, displayText,
+            speechText: displayText, plan: [], steps: [] };
+    }
+
     async executePendingAgentApproval({ request, pendingApproval, sessionId, requestContext, startedAt, runId }) {
+        const hosted = requestContext.hostedRuntime === true;
+        if (hosted && (pendingApproval.sessionId !== sessionId ||
+            this.pendingAgentApprovals.get(pendingApproval.approvalId) !== pendingApproval)) {
+            return this.unavailableApproval(runId, sessionId);
+        }
         if (isPlanExpired(pendingApproval)) {
             this.deletePendingAgentApproval(pendingApproval.approvalId, 'pending_agent_approval_expired');
             const displayText = '这个待确认工具动作已经过期了，请重新发起任务。';
@@ -11357,6 +11512,38 @@ class AILISAgentRunner {
             });
         }
 
+        // Profiles live in a process-local LRU. A confirmation may be delivered
+        // to a different worker, so re-derive the authorized surface before
+        // consuming the ticket, even if a previous tenant warmed this cache.
+        if (hosted) {
+            const approvedSteps = pendingApproval.pendingSteps?.length
+                ? pendingApproval.pendingSteps : [pendingApproval.nextStep];
+            const profileIds = approvedSteps.map(step => step?.codeModeProfileId).filter(Boolean);
+            if (profileIds.length) {
+                const current = buildAgentDirectToolSpecs(this.gateway, {
+                    stepResults: pendingApproval.stepResults || [],
+                    requestContext: {
+                        ...requestContext,
+                        agentRole: resolveAgentRuntimeRole(request, requestContext),
+                        taskCompactPrompt: looksLikeArtifactAnswerQuestion({
+                            message: pendingApproval.message,
+                            fileAttachments: getLatestUserFileAttachments(request)
+                        })
+                    }
+                }).find(spec => spec.name === 'exec')?.x_ailis_code_mode_profile;
+                if (!current || profileIds.some(id => id !== current)) {
+                    const displayText = '工具权限或可用工具已变化，本次未执行。请重新发起任务并确认。';
+                    return { ...this.unavailableApproval(runId, sessionId, 'approval_tools_changed'),
+                        displayText, speechText: displayText };
+                }
+            }
+            // Consume the ticket before yielding to startRun.
+            this.deletePendingAgentApproval(pendingApproval.approvalId, 'pending_agent_approval_confirmed');
+            if (this.pendingStoreStatus !== 'saved') {
+                this.pendingAgentApprovals.set(pendingApproval.approvalId, pendingApproval);
+                return this.unavailableApproval(runId, sessionId, 'approval_store_error');
+            }
+        }
         const runtime = this.gateway.runtime;
         let runtimeStarted = false;
         if (runtime) {
@@ -11419,7 +11606,7 @@ class AILISAgentRunner {
                 : [pendingApproval.nextStep]
         ).filter(Boolean);
         const step = pendingSteps[0];
-        this.deletePendingAgentApproval(pendingApproval.approvalId, 'pending_agent_approval_confirmed');
+        if (!hosted) this.deletePendingAgentApproval(pendingApproval.approvalId, 'pending_agent_approval_confirmed');
 
         const events = Array.isArray(pendingApproval.events) ? pendingApproval.events.slice() : [];
         const stepResults = Array.isArray(pendingApproval.stepResults) ? pendingApproval.stepResults.slice() : [];
@@ -11541,10 +11728,12 @@ class AILISAgentRunner {
         }
 
         return await this.runLlmAgentLoop({
-            request,
+            request: hosted ? { ...request, confirmed: false, approved: false, autoConfirm: false } : request,
             message: pendingApproval.message,
             sessionId,
-            requestContext,
+            requestContext: hosted
+                ? { ...requestContext, approved: false, autoConfirm: false, confirmationPolicy: 'on-request' }
+                : requestContext,
             startedAt,
             runId,
             dryRun: false,
@@ -11552,12 +11741,31 @@ class AILISAgentRunner {
             initialStepResults: stepResults,
             initialContextManagerCheckpoint: resumedContextManagerCheckpoint,
             startIteration: Number(pendingApproval.iteration || 0) + 1,
-            approvedForRun: true,
+            approvedForRun: !hosted,
             settingsOverride: effectiveSettings
         });
     }
 
     async runMessage(request = {}) {
+        const resume = request.context?.hostedRuntime === true
+            ? takeResume(request.runId, request.sessionId)
+            : null;
+        if (resume) {
+            // An approval was consumed before the previous batch. Its authority
+            // must not survive into a new tool call after a process restart.
+            const reset = {
+                confirmed: false, approved: false, autoConfirm: false, confirmationPolicy: 'on-request',
+                confirmApprovalId: '', approvalId: '', confirmPlanId: '', planId: '',
+                suppressCurrentUserMessage: true, initialContextManagerCheckpoint: resume.checkpoint
+            };
+            request = {
+                ...request, ...reset, message: resume.message, initialEvents: resume.events,
+                initialStepResults: resume.steps,
+                // The turn text is already restored via message. Injecting a
+                // routing hint only on replay changes tool ordering and scope.
+                context: { ...request.context, ...reset }
+            };
+        }
         const suppliedRequestContext = request.context && typeof request.context === 'object' ? request.context : {};
         const unrestrictedTaskAgent =
             suppliedRequestContext.taskAgentPermissionMode === 'unrestricted' &&
@@ -11594,8 +11802,8 @@ class AILISAgentRunner {
             : normalizeText(
                   request.confirmApprovalId || request.approvalId || requestContext.confirmApprovalId || requestContext.approvalId
               );
-        const confirmedByMessage = !unrestrictedTaskAgent && isConfirmationMessage(message);
-        const cancelPendingByMessage = !unrestrictedTaskAgent && isCancelMessage(message);
+        const confirmedByMessage = !resume && !unrestrictedTaskAgent && isConfirmationMessage(message);
+        const cancelPendingByMessage = !resume && !unrestrictedTaskAgent && isCancelMessage(message);
         const pendingAgentApproval =
             explicitApprovalId
                 ? this.pendingAgentApprovals.get(explicitApprovalId)
@@ -11608,6 +11816,11 @@ class AILISAgentRunner {
                 : confirmedByMessage || cancelPendingByMessage
                     ? this.findPendingPlanForSession(sessionId)
                     : null;
+
+        if (requestContext.hostedRuntime === true && explicitApprovalId &&
+            (!pendingAgentApproval || pendingAgentApproval.sessionId !== sessionId)) {
+            return this.unavailableApproval(runId, sessionId);
+        }
 
         if (explicitDebugSessionId) {
             const debugSession = this.getPendingAgentDebugSession(explicitDebugSessionId);
@@ -11882,7 +12095,7 @@ class AILISAgentRunner {
                     context: requestContext,
                     resultPreview: summarize(result.displayText)
                 });
-                this.recordMemoryTurn({
+                await this.recordMemoryTurn({
                     request,
                     result,
                     message,
@@ -12051,7 +12264,7 @@ class AILISAgentRunner {
                     context: requestContext,
                     resultPreview: summarize(result.displayText)
                 });
-                this.recordMemoryTurn({
+                await this.recordMemoryTurn({
                     request,
                     result,
                     message,
@@ -12116,6 +12329,7 @@ class AILISAgentRunner {
                 startedAt,
                 runId,
                 dryRun,
+                startIteration: resume?.iteration ?? 0,
                 initialEvents: Array.isArray(request.initialEvents) ? request.initialEvents : [],
                 initialStepResults: Array.isArray(request.initialStepResults) ? request.initialStepResults : [],
                 initialContextManagerCheckpoint: request.initialContextManagerCheckpoint ||
@@ -12146,7 +12360,7 @@ class AILISAgentRunner {
                     context: llmRequestContext,
                     resultPreview: summarize(llmResult.displayText)
                 });
-                this.recordMemoryTurn({
+                await this.recordMemoryTurn({
                     request,
                     result: llmResult,
                     message,
@@ -12331,7 +12545,7 @@ class AILISAgentRunner {
                 context: requestContext,
                 resultPreview: summarize(displayText)
             });
-            this.recordMemoryTurn({
+            await this.recordMemoryTurn({
                 request,
                 result,
                 message,

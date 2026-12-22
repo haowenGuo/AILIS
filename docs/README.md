@@ -1,6 +1,6 @@
-# AILIS 手册
+# AILIS 1.8 使用和开发手册
 
-AILIS 是一个支持聊天、工具执行、持久上下文和角色交互的桌面应用。手册分为使用指南、系统原理、工程流程和参考资料。
+[新版变化](releases/v1.8.0.md) · [安装与首次使用](guide/desktop.md) · [R12 与 V3](design/agent-runtime.md) · [可编辑外围](engineering/editable-periphery.md) · [评测与复算](evaluation.zh-CN.md)
 
 ## 使用指南
 

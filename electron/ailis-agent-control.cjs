@@ -215,26 +215,35 @@ class InputQueue {
         return `session:${normalize_string(context.sessionId || context.session_id || context.sessionKey, 'main')}`;
     }
 
-    subscribe_mailbox(context = {}, timeout_ms = 30_000) {
+    subscribe_mailbox(context = {}, timeout_ms = 30_000, { signal, inputPending, ignoreMail } = {}) {
         const key = this.mailbox_key(context);
-        if ((this.mailbox_pending_mails.get(key) || []).length) {
+        if (signal?.aborted || inputPending?.()) return Promise.resolve('input');
+        if (!ignoreMail && (this.mailbox_pending_mails.get(key) || []).length) {
             return Promise.resolve(true);
         }
         return new Promise((resolve) => {
             const waiters = this.mailbox_waiters.get(key) || new Set();
             let timer = null;
+            let poll;
+            const abort = () => finish('input');
             const finish = (changed) => {
+                if (poll) clearInterval(poll);
+                signal?.removeEventListener('abort', abort);
                 if (timer) {
                     clearTimeout(timer);
                 }
                 waiters.delete(finish);
-                if (!waiters.size) {
+                if (!waiters.size && this.mailbox_waiters.get(key) === waiters) {
                     this.mailbox_waiters.delete(key);
                 }
                 resolve(changed);
             };
-            waiters.add(finish);
-            this.mailbox_waiters.set(key, waiters);
+            if (!ignoreMail) {
+                waiters.add(finish);
+                this.mailbox_waiters.set(key, waiters);
+            }
+            signal?.addEventListener('abort', abort, { once: true });
+            if (inputPending) poll = setInterval(() => { if (inputPending()) finish('input'); }, 100);
             timer = setTimeout(() => finish(false), Math.max(1, Number(timeout_ms || 30_000)));
         });
     }
@@ -448,7 +457,7 @@ class AgentControl {
                 continued: true
             };
         }
-        const delegated = this.delegated_child_for_parent_run(context);
+        const delegated = context.distinctAgentTasks === true ? null : this.delegated_child_for_parent_run(context);
         if (delegated) {
             const result_available = is_final(delegated.agent_status);
             await this.followup_task({
@@ -663,6 +672,25 @@ class AgentControl {
         } catch (error) {
             return { waited: true, timed_out: true, count: live.length, error: error?.message || String(error) };
         }
+    }
+
+    async interrupt_agent({ target }, context = {}) {
+        const agent = this.state.find(target, context);
+        if (!agent) return { previous_status: AgentStatus.NotFound };
+        const previous_status = agent.agent_status;
+        if (agent.controller && !is_final(previous_status)) {
+            agent.controller.abort();
+            await agent.run_promise;
+        }
+        return { previous_status };
+    }
+
+    async send_message({ target, message }, context = {}) {
+        const agent = this.state.find(target, context);
+        if (!agent || !normalize_string(message)) throw new Error('Missing agent or message');
+        if (agent.input_handler && !is_final(agent.agent_status)) await agent.input_handler(message);
+        else agent.pending_inputs.push(message);
+        return { status: 'queued' };
     }
 
     async close_agent(args = {}, context = {}) {

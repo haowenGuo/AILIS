@@ -26,6 +26,9 @@ jobs:
           cache: pnpm
       - name: Prepare application dependencies (build environment only)
         run: pnpm install --frozen-lockfile
+      - name: Stage native EXEC for the supported targets
+        if: runner.os != 'macOS'
+        run: node scripts/install-codex-exec.cjs
       - name: Test with a fresh profile and system-only PATH
         run: node scripts/test-clean-runtime.mjs --output clean-runtime-report.json
       - name: Upload actual platform, test counts and failures

@@ -521,11 +521,17 @@ function collapseDeepSchemaObjects(value, depth = 0, maxDepth = DEFAULT_SCHEMA_D
 function compactToolSchema(inputSchema = {}, options = {}) {
     const maxBytes = Math.max(512, Number(options.maxBytes || DEFAULT_SCHEMA_BUDGET_BYTES));
     const maxDepth = Math.max(1, Number(options.maxDepth || DEFAULT_SCHEMA_DEPTH));
-    const schema = cloneJson(inputSchema || {});
+    let schema, serialized;
+    try {
+        serialized = JSON.stringify(inputSchema || {});
+        schema = JSON.parse(serialized);
+    } catch {
+        return { type: 'object', additionalProperties: true, properties: {} };
+    }
     if (!schema || typeof schema !== 'object') {
         return { type: 'object', additionalProperties: true, properties: {} };
     }
-    if (compactJsonByteLength(schema) <= maxBytes) {
+    if (Buffer.byteLength(serialized, 'utf8') <= maxBytes) {
         return schema;
     }
     stripSchemaDescriptions(schema);
@@ -641,7 +647,7 @@ function compactJsonForModel(value, options = {}, depth = 0, parentKey = '') {
             const smallArray = Array.isArray(value) && value.length <= maxArrayItems;
             const smallObject = !Array.isArray(value) && Object.keys(value).length <= Math.min(maxObjectKeys, 12);
             if ((smallArray || smallObject) && serialized.length <= maxStringChars) {
-                return cloneJson(value);
+                return JSON.parse(serialized);
             }
         } catch {
             // Fall through to the normal summarizer.

@@ -11,6 +11,7 @@ const {
     DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL,
     DEFAULT_WAIT_YIELD_TIME_MS,
     getCodeModeProfile,
+    renderCodeModeToolDefinition,
     normalizeCodeModeIdentifier,
     parseExecSource
 } = require('./codex-code-mode-protocol.cjs');
@@ -65,7 +66,9 @@ function toolDefinitions(specs = []) {
                 name,
                 globalName: normalizeCodeModeIdentifier(name),
                 dispatchName: normalizeString(spec.x_ailis_dispatch_tool, name),
-                description: normalizeString(spec.description || spec.function?.description || name),
+                description: spec.x_ailis_cli_reference === true
+                    ? renderCodeModeToolDefinition(spec)
+                    : normalizeString(spec.description || spec.function?.description || name),
                 kind: spec.type === 'custom' || spec.type === 'freeform' || name === 'apply_patch'
                     ? 'freeform'
                     : 'function'
@@ -247,7 +250,7 @@ class AILISCodeModeRuntime {
         return result;
     }
 
-    spawnCell({ code, profileId, context = {}, maxOutputTokens }) {
+    spawnCell({ code, profileId, context = {}, maxOutputTokens, turnStore }) {
         if (this.cells.size >= MAX_LIVE_CELLS) throw new Error(`exec live-cell limit reached (${MAX_LIVE_CELLS})`);
         const specs = getCodeModeProfile(profileId);
         if (!specs.length) throw new Error('exec nested-tool profile is missing or expired');
@@ -278,19 +281,23 @@ class AILISCodeModeRuntime {
         child.on('error', (error) => {
             this.failCell(cell, error, 'process');
         });
-        child.on('exit', (codeValue, signal) => {
-            if (!cell.completed && !cell.terminated) {
-                cell.completed = true;
-                cell.error = cell.stderr || `exec isolate exited unexpectedly (code ${codeValue ?? 'unknown'}, signal ${signal || 'none'})`;
-            }
+        const missingCompletion = (codeValue, signal) => {
+            if (cell.completed || cell.terminated) return;
+            cell.completed = true;
+            cell.error = cell.stderr || `exec isolate exited unexpectedly (code ${codeValue ?? 'unknown'}, signal ${signal || 'none'})`;
             this.signal(cell, 'complete');
+        };
+        child.once('exit', (codeValue, signal) => {
+            // A successful exit can precede delivery of buffered IPC output and complete.
+            if (codeValue !== 0 || signal) missingCompletion(codeValue, signal);
         });
+        child.once('close', missingCompletion);
         // Do not send into an IPC pipe until OS process creation succeeded.
         child.once('spawn', () => this.sendToWorker(cell, {
             type: 'start',
             source: code,
             tools: definitions,
-            store: cloneJson(this.sessionStore(context)) || {}
+            store: { ...cloneJson(this.sessionStore(context)), ...turnStore }
         }));
         return cell;
     }
@@ -328,7 +335,8 @@ class AILISCodeModeRuntime {
             return;
         }
         if (message.type === 'store') {
-            this.sessionStore(cell.context)[String(message.key)] = cloneJson(message.value);
+            // After a memory read, writes belong to the current turn, not all later turns.
+            (cell.privateStore || this.sessionStore(cell.context))[String(message.key)] = cloneJson(message.value);
             return;
         }
         if (message.type === 'yield') {
@@ -431,12 +439,13 @@ class AILISCodeModeRuntime {
         };
     }
 
-    async execute({ input = '', profileId = '', context = {} } = {}) {
+    async execute({ input = '', profileId = '', context = {}, turnStore } = {}) {
         const parsed = parseExecSource(input);
         const startedAt = Date.now();
         const yieldTimeMs = parsed.yield_time_ms ?? DEFAULT_EXEC_YIELD_TIME_MS;
         const maxOutputTokens = parsed.max_output_tokens ?? DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL;
-        const cell = this.spawnCell({ code: parsed.code, profileId, context, maxOutputTokens });
+        const cell = this.spawnCell({ code: parsed.code, profileId, context, maxOutputTokens, turnStore });
+        if (turnStore && Object.keys(turnStore).length) cell.privateStore = turnStore;
         await this.waitForSignal(cell, yieldTimeMs);
         return this.formatResponse(cell, { maxTokens: maxOutputTokens, wallTimeMs: Date.now() - startedAt });
     }

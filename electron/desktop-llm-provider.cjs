@@ -1,5 +1,6 @@
 const { withProviderDiagnostics, createProviderRequestTrace } = require('./ailis-provider-diagnostics.cjs');
 const AILIS_CLOUD_PROVIDER = 'ailis-cloud';
+const { CODEX_MODELS } = require('./cloud-models.cjs');
 const OPENAI_COMPATIBLE_PROVIDER = 'openai-compatible';
 const DEFAULT_PROVIDER = OPENAI_COMPATIBLE_PROVIDER;
 const DOUBAO_PROVIDER = 'doubao';
@@ -607,17 +608,40 @@ function getErrorTextFromPayload(payload) {
         '';
 }
 
-async function readErrorBody(response) {
+async function httpFailure(response, trace) {
     const text = await response.text().catch(() => '');
-    if (!text) {
-        return '';
+    const data = safeJsonParse(text);
+    const failure = {
+        ok: false,
+        status: response.status,
+        error: getErrorTextFromPayload(data) || text || `模型接口请求失败，状态码：${response.status}`,
+        details: trace.fail(null, 'http_error')
+    };
+    if (response.status === 429 && ['daily_quota', 'model_budget', 'request_rate', 'concurrency_limit'].includes(data?.code)) {
+        const seconds = Number(response.headers?.get?.('retry-after') ?? data.retryAfter);
+        failure.admission = {
+            quotaCode: data.code,
+            quotaScope: ['api', 'network'].includes(data.scope) ? data.scope : 'unspecified',
+            retryAfter: Number.isInteger(seconds) && seconds > 0 && seconds <= 86400 ? seconds : 0
+        };
     }
+    return failure;
+}
 
-    try {
-        return getErrorTextFromPayload(JSON.parse(text)) || text;
-    } catch {
-        return text;
-    }
+function chatHttpFailure(settings, result) {
+    const failure = { ok: false, code: result.code || 'provider_error', status: result.status,
+        error: result.error, details: result.details };
+    if (settings.provider !== AILIS_CLOUD_PROVIDER || !result.admission) return failure;
+    const { quotaCode, quotaScope, retryAfter } = result.admission;
+    const wait = retryAfter ? `请在 ${retryAfter} 秒后重试。` : '请稍后重试。';
+    const messages = {
+        daily_quota: '当前网络的今日免费请求次数已用完，北京时间 00:00 重置。一次任务可能需要多次模型请求。',
+        model_budget: '全站今日公共模型额度已用完，北京时间 00:00 重置。',
+        request_rate: `当前网络的请求频率已达上限。${wait}`,
+        concurrency_limit: `当前网络有请求正在生成，请等它完成。${wait}`
+    };
+    return { ...failure, quotaCode, quotaScope, retryAfter, error: messages[quotaCode],
+        details: { ...result.details, ...result.admission } };
 }
 
 function safeJsonParse(text) {
@@ -781,7 +805,7 @@ function mapToolsForChatCompletions(tools = []) {
             name: tool.name,
             description: tool.description,
             parameters: tool.parameters,
-            ...(tool.strict ? { strict: true } : {})
+            ...(tool.strict || tool.name === 'request_user_input' ? { strict: tool.strict } : {})
         }
     }));
 }
@@ -792,7 +816,7 @@ function mapToolsForResponses(tools = []) {
         name: tool.name,
         description: tool.description,
         parameters: tool.parameters,
-        ...(tool.strict ? { strict: true } : {})
+        ...(tool.strict || tool.name === 'request_user_input' ? { strict: tool.strict } : {})
     }));
 }
 
@@ -826,7 +850,17 @@ function normalizeToolCallArguments(rawArguments) {
     return {};
 }
 
-function normalizeToolCall({ id = '', name = '', arguments: rawArguments = {}, provider = '' } = {}) {
+function googleToolMetadata(call) {
+    const google = call?.extra_content?.google;
+    if (!google || typeof google !== 'object') return null;
+    const metadata = {};
+    for (const key of ['thought_signature', 'function_call_id']) {
+        if (typeof google[key] === 'string' && google[key]) metadata[key] = google[key];
+    }
+    return Object.keys(metadata).length ? { extra_content: { google: metadata } } : null;
+}
+
+function normalizeToolCall({ id = '', name = '', arguments: rawArguments = {}, provider = '', providerMetadata = null } = {}) {
     const normalizedName = normalizeString(name);
     if (!normalizedName) {
         return null;
@@ -836,7 +870,8 @@ function normalizeToolCall({ id = '', name = '', arguments: rawArguments = {}, p
         name: normalizedName,
         arguments: normalizeToolCallArguments(rawArguments),
         rawArguments,
-        provider
+        provider,
+        ...(providerMetadata ? { providerMetadata } : {})
     };
 }
 
@@ -846,7 +881,8 @@ function extractChatToolCalls(message = {}, provider = OPENAI_COMPATIBLE_PROVIDE
             id: call.id,
             name: call.function?.name || call.name,
             arguments: call.function?.arguments || call.arguments,
-            provider
+            provider,
+            providerMetadata: googleToolMetadata(call)
         }))
         .filter(Boolean);
 }
@@ -954,12 +990,17 @@ function shouldPreserveEmptyToolCallReasoningContent(settings = {}, payload = {}
 const { projectChatRole } = require('./ailis-provider-role-policy.cjs');
 
 function mapChatMessageForOpenAiCompatible(message = {}, settings = {}) {
+    const googleMetadata = googleToolMetadata(message.providerMetadata);
+    const toolCalls = message.toolCalls?.length === 1 && googleMetadata &&
+        [OPENAI_COMPATIBLE_PROVIDER, AILIS_CLOUD_PROVIDER].includes(settings.provider)
+        ? [{ ...message.toolCalls[0], ...googleMetadata }]
+        : message.toolCalls;
     const mapped = {
         role: projectChatRole(message, settings),
         content: message.content,
         ...(message.toolCallId ? { tool_call_id: message.toolCallId } : {}),
         ...(message.name ? { name: message.name } : {}),
-        ...(message.toolCalls?.length ? { tool_calls: message.toolCalls } : {})
+        ...(toolCalls?.length ? { tool_calls: toolCalls } : {})
     };
     const reasoningContent = getChatMessageReasoningContent(message);
     if (reasoningContent.present && shouldRoundTripOpenAiCompatibleReasoningContent(settings)) {
@@ -1050,26 +1091,20 @@ async function fetchJsonWithTimeout(url, requestOptions, timeoutMs, externalSign
         externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     }
     try {
-        await trace.emit('request_started');
+        trace.emit('request_started');
         const response = await fetch(url, {
             ...requestOptions,
             signal: controller.signal
         });
-        await trace.headers(response);
+        trace.headers(response);
         trace.setPhase('response_body');
-        await trace.emit('body_read_started');
+        trace.emit('body_read_started');
         if (!response.ok) {
-            const errorText = await readErrorBody(response);
-            return {
-                ok: false,
-                status: response.status,
-                error: errorText || `模型接口请求失败，状态码：${response.status}`,
-                details: await trace.fail(null, 'http_error')
-            };
+            return await httpFailure(response, trace);
         }
         const data = await response.json();
         trace.setPhase('completed');
-        await trace.emit('request_completed');
+        trace.emit('request_completed');
         return {
             ok: true,
             data
@@ -1085,7 +1120,7 @@ async function fetchJsonWithTimeout(url, requestOptions, timeoutMs, externalSign
                     ? '模型请求已被用户中断。'
                     : `模型请求超时（${timeoutMs}ms）`
                 : failure.error,
-            details: await trace.fail(error, aborted ? (abortedByExternalSignal ? 'aborted' : 'timeout') : failure.code,
+            details: trace.fail(error, aborted ? (abortedByExternalSignal ? 'aborted' : 'timeout') : failure.code,
                 controller.signal.aborted ? (abortedByExternalSignal ? 'external' : 'deadline') : '')
         };
     } finally {
@@ -1093,6 +1128,7 @@ async function fetchJsonWithTimeout(url, requestOptions, timeoutMs, externalSign
         if (typeof externalSignal?.removeEventListener === 'function') {
             externalSignal.removeEventListener('abort', onExternalAbort);
         }
+        await trace.flush();
     }
 }
 
@@ -1118,22 +1154,16 @@ async function fetchSseWithTimeout(
     }
 
     try {
-        await trace.emit('request_started');
+        trace.emit('request_started');
         const response = await fetch(url, {
             ...requestOptions,
             signal: controller.signal
         });
-        await trace.headers(response);
+        trace.headers(response);
         trace.setPhase('response_body');
-        await trace.emit('body_read_started');
+        trace.emit('body_read_started');
         if (!response.ok) {
-            const errorText = await readErrorBody(response);
-            return {
-                ok: false,
-                status: response.status,
-                error: errorText || `模型接口请求失败，状态码：${response.status}`,
-                details: await trace.fail(null, 'http_error')
-            };
+            return await httpFailure(response, trace);
         }
         const contentType = normalizeString(response.headers.get('content-type')).toLowerCase();
         if (contentType.includes('application/json')) {
@@ -1144,14 +1174,14 @@ async function fetchSseWithTimeout(
                     ok: false,
                     code: 'invalid_json_response',
                     error: '模型接口返回了无法解析的 JSON。',
-                    details: await trace.fail(null, 'invalid_json_response')
+                    details: trace.fail(null, 'invalid_json_response')
                 };
             }
             if (typeof onData === 'function') {
                 await onData(JSON.stringify(parsedJson));
             }
             trace.setPhase('completed');
-            await trace.emit('request_completed');
+            trace.emit('request_completed');
             return { ok: true, compatibilityMode: 'json' };
         }
         if (!response.body) {
@@ -1159,7 +1189,7 @@ async function fetchSseWithTimeout(
                 ok: false,
                 code: 'stream_unavailable',
                 error: '模型接口没有返回可读取的流。',
-                details: await trace.fail(null, 'stream_unavailable')
+                details: trace.fail(null, 'stream_unavailable')
             };
         }
 
@@ -1201,7 +1231,7 @@ async function fetchSseWithTimeout(
             trace.addBytes(value.byteLength);
             if (firstChunk) {
                 firstChunk = false;
-                await trace.emit('first_body_chunk');
+                trace.emit('first_body_chunk');
             }
             buffer += decoder.decode(value, { stream: true });
             const lines = buffer.split(/\r?\n/);
@@ -1221,7 +1251,7 @@ async function fetchSseWithTimeout(
             await flushEvent();
         }
         trace.setPhase('completed');
-        await trace.emit('request_completed');
+        trace.emit('request_completed');
         return { ok: true };
     } catch (error) {
         const aborted = error?.name === 'AbortError';
@@ -1234,7 +1264,7 @@ async function fetchSseWithTimeout(
                     ? '模型请求已被用户中断。'
                     : `模型请求超时（${timeoutMs}ms）`
                 : failure.error,
-            details: await trace.fail(error, aborted ? (abortedByExternalSignal ? 'aborted' : 'timeout') : failure.code,
+            details: trace.fail(error, aborted ? (abortedByExternalSignal ? 'aborted' : 'timeout') : failure.code,
                 controller.signal.aborted ? (abortedByExternalSignal ? 'external' : 'deadline') : '')
         };
     } finally {
@@ -1242,6 +1272,7 @@ async function fetchSseWithTimeout(
         if (typeof externalSignal?.removeEventListener === 'function') {
             externalSignal.removeEventListener('abort', onExternalAbort);
         }
+        await trace.flush();
     }
 }
 
@@ -1303,8 +1334,13 @@ function buildJsonHeaders({ apiKey = '', bearer = true, extra = {} } = {}) {
 }
 
 function buildProviderResult(settings, data, content, toolCalls = [], options = {}) {
+    const finish = data?.choices?.[0]?.finish_reason || data?.finish_reason ||
+        data?.stop_reason || data?.candidates?.[0]?.finishReason || data?.done_reason || data?.incomplete_details?.reason;
+    const incomplete = data?.status === 'incomplete' ||
+        ['length', 'max_tokens', 'content_filter', 'safety'].includes(String(finish).toLowerCase());
     return {
         ok: true,
+        ...(incomplete ? { incomplete: true, finishReason: finish || 'incomplete' } : {}),
         provider: settings.provider,
         model: settings.model,
         content: normalizeString(content),
@@ -1314,6 +1350,13 @@ function buildProviderResult(settings, data, content, toolCalls = [], options = 
         ...(options.providerMessage ? { providerMessage: options.providerMessage } : {}),
         capabilities: getProviderCapabilities(settings)
     };
+}
+
+function cloudDeviceHeaders(settings) {
+    if (settings.provider !== AILIS_CLOUD_PROVIDER ||
+        normalizeBaseUrl(settings.baseUrl) !== DEFAULT_PROVIDER_BASE_URLS[AILIS_CLOUD_PROVIDER]) return {};
+    const token = process.env.AILIS_CLOUD_DEVICE_TOKEN?.trim();
+    return token ? { 'X-Ailis-Device-Token': token } : {};
 }
 
 async function callOpenAiCompatible(settings, payload, messages) {
@@ -1362,7 +1405,8 @@ async function callOpenAiCompatible(settings, payload, messages) {
             buildChatCompletionsUrl(settings.baseUrl),
             {
                 method: 'POST',
-                headers: buildJsonHeaders({ apiKey: settings.apiKey }),
+                headers: buildJsonHeaders({ apiKey: settings.apiKey, extra: cloudDeviceHeaders(settings) }),
+                ...(settings.provider === AILIS_CLOUD_PROVIDER ? { redirect: 'error' } : {}),
                 body: JSON.stringify(body)
             },
             normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs),
@@ -1372,6 +1416,12 @@ async function callOpenAiCompatible(settings, payload, messages) {
                 if (!chunk) {
                     return;
                 }
+                if (settings.provider === AILIS_CLOUD_PROVIDER && CODEX_MODELS.includes(settings.model)
+                    && chunk.model && chunk.model !== settings.model) {
+                    streamError = '服务器返回的模型与选择不一致，已停止接收。';
+                    return;
+                }
+                if (streamError) return;
                 if (chunk.error) {
                     streamError = normalizeString(
                         chunk.error?.message || chunk.error?.error || chunk.error
@@ -1412,19 +1462,14 @@ async function callOpenAiCompatible(settings, payload, messages) {
                     if (callPart.function?.arguments) {
                         current.arguments += callPart.function.arguments;
                     }
+                    current.providerMetadata = googleToolMetadata(callPart) || current.providerMetadata;
                     toolCallParts.set(index, current);
                 }
             }
         );
 
         if (!result.ok) {
-            return {
-                ok: false,
-                code: result.code || 'provider_error',
-                status: result.status,
-                error: result.error,
-                details: result.details
-            };
+            return chatHttpFailure(settings, result);
         }
         if (streamError) {
             return {
@@ -1440,7 +1485,8 @@ async function callOpenAiCompatible(settings, payload, messages) {
                 id: call.id,
                 name: call.name,
                 arguments: call.arguments,
-                provider: settings.provider
+                provider: settings.provider,
+                providerMetadata: call.providerMetadata
             }))
             .filter(Boolean);
         const preserveEmptyReasoningContent = shouldPreserveEmptyToolCallReasoningContent(
@@ -1472,7 +1518,8 @@ async function callOpenAiCompatible(settings, payload, messages) {
         buildChatCompletionsUrl(settings.baseUrl),
         {
             method: 'POST',
-            headers: buildJsonHeaders({ apiKey: settings.apiKey }),
+            headers: buildJsonHeaders({ apiKey: settings.apiKey, extra: cloudDeviceHeaders(settings) }),
+            ...(settings.provider === AILIS_CLOUD_PROVIDER ? { redirect: 'error' } : {}),
             body: JSON.stringify(body)
         },
         normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs),
@@ -1480,15 +1527,13 @@ async function callOpenAiCompatible(settings, payload, messages) {
     );
 
     if (!result.ok) {
-        return {
-            ok: false,
-            code: result.code || 'provider_error',
-            status: result.status,
-            error: result.error,
-            details: result.details
-        };
+        return chatHttpFailure(settings, result);
     }
 
+    if (settings.provider === AILIS_CLOUD_PROVIDER && CODEX_MODELS.includes(settings.model)
+        && result.data?.model !== settings.model) {
+        return { ok: false, code: 'provider_error', status: 502, error: '服务器返回的模型与选择不一致。' };
+    }
     const message = result.data?.choices?.[0]?.message || {};
     const content = extractContentTextFromOpenAiMessage(message) ||
         normalizeString(result.data?.choices?.[0]?.text || '');
@@ -1510,6 +1555,21 @@ async function callOpenAiCompatible(settings, payload, messages) {
 
 const ailisCloudSessionCache = new Map();
 
+async function listAilisCloudModels() {
+    const baseUrl = DEFAULT_PROVIDER_BASE_URLS[AILIS_CLOUD_PROVIDER];
+    const headers = cloudDeviceHeaders({ provider: AILIS_CLOUD_PROVIDER, baseUrl });
+    const response = await fetch(baseUrl + '/models', {
+        headers, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(6000)
+    });
+    if (!response.ok) throw new Error('服务器模型目录暂不可用。');
+    const { data } = await response.json();
+    if (!Array.isArray(data)) throw new Error('服务器未返回模型目录。');
+    const ids = data.map(item => item?.id).filter(id => CODEX_MODELS.includes(id) || id === 'deepseek-flash');
+    const cached = ailisCloudSessionCache.get(baseUrl);
+    if (cached && !cached.pending) cached.models = ids;
+    return ids;
+}
+
 async function resolveAilisCloudSession(settings, payload = {}, { forceRefresh = false } = {}) {
     const baseUrl = normalizeBaseUrl(settings.baseUrl);
     const sessionUrl = buildAilisCloudSessionUrl(baseUrl);
@@ -1524,7 +1584,7 @@ async function resolveAilisCloudSession(settings, payload = {}, { forceRefresh =
     const now = Date.now();
     const cached = ailisCloudSessionCache.get(baseUrl);
     if (!forceRefresh && cached?.token && cached.expiresAt > now + 60_000) {
-        return { ok: true, token: cached.token, vision: cached.vision };
+        return { ok: true, token: cached.token, vision: cached.vision, models: cached.models };
     }
     if (!forceRefresh && cached?.pending) {
         return cached.pending;
@@ -1535,7 +1595,8 @@ async function resolveAilisCloudSession(settings, payload = {}, { forceRefresh =
             sessionUrl,
             {
                 method: 'GET',
-                headers: { Accept: 'application/json' }
+                redirect: 'error',
+                headers: { Accept: 'application/json', ...cloudDeviceHeaders(settings) }
             },
             normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs),
             payload.abortSignal || payload.signal || null
@@ -1553,13 +1614,15 @@ async function resolveAilisCloudSession(settings, payload = {}, { forceRefresh =
         const parsedExpiry = Date.parse(result.data?.expiresAt || '');
         const vision = typeof result.data?.capabilities?.vision === 'boolean'
             ? result.data.capabilities.vision : null;
+        const models = Array.isArray(result.data?.models) ? result.data.models : [];
         ailisCloudSessionCache.set(baseUrl, {
             token,
             vision,
+            models,
             expiresAt: Number.isFinite(parsedExpiry) ? parsedExpiry : Date.now() + 6 * 60 * 60 * 1000,
             pending: null
         });
-        return { ok: true, token, vision };
+        return { ok: true, token, vision, models };
     })();
 
     ailisCloudSessionCache.set(baseUrl, {
@@ -1575,9 +1638,15 @@ async function resolveAilisCloudSession(settings, payload = {}, { forceRefresh =
 }
 
 async function callAilisCloud(settings, payload, messages) {
-    const session = await resolveAilisCloudSession(settings, payload);
+    const deadline = Date.now() + normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs);
+    let session = await resolveAilisCloudSession(settings, payload);
     if (!session.ok) {
         return session;
+    }
+    // Older gateways silently rewrite all model names to the shared default.
+    if (CODEX_MODELS.includes(settings.model) && !session.models?.includes(settings.model)) {
+        return { ok: false, code: 'provider_error', status: 403,
+            error: '当前服务器或设备未开通所选 GPT 模型，未转发到其他模型。' };
     }
     const hasImages = messages.some(message => Array.isArray(message.content) &&
         message.content.some(part => part?.type === 'image_url'));
@@ -1595,11 +1664,32 @@ async function callAilisCloud(settings, payload, messages) {
             return refreshed;
         }
         if (hasImages && refreshed.vision === false) return unsupportedVision();
+        if (CODEX_MODELS.includes(settings.model) && !refreshed.models?.includes(settings.model)) {
+            return { ok: false, code: 'provider_error', status: 403, error: '所选服务器模型未获授权。' };
+        }
+        session = refreshed;
         result = await callOpenAiCompatible(
             { ...settings, apiKey: refreshed.token },
             payload,
             messages
         );
+    }
+    // Only replay an explicit, pre-dispatch network refusal. Never replay a partial stream.
+    const delay = result.retryAfter * 1000;
+    if (result.quotaScope === 'network' && ['request_rate', 'concurrency_limit'].includes(result.quotaCode)
+        && delay > 0 && delay <= 60000 && deadline - Date.now() >= delay + 5000) {
+        const signal = payload.abortSignal || payload.signal;
+        try {
+            await require('node:timers/promises').setTimeout(delay, undefined, { signal });
+        } catch (error) {
+            if (error.name !== 'AbortError') throw error;
+            return { ok: false, code: 'aborted', error: '已取消等待额度。' };
+        }
+        const remaining = deadline - Date.now();
+        if (remaining >= 5000 && !signal?.aborted) {
+            return callOpenAiCompatible({ ...settings, apiKey: session.token },
+                { ...payload, timeoutMs: remaining }, messages);
+        }
     }
     return result;
 }
@@ -2336,7 +2426,8 @@ async function compactPortableSemanticMemory(settings = {}, payload = {}) {
         {
             type: 'message',
             role: 'user',
-            content: [{ type: 'input_text', text: PORTABLE_COMPACTION_REQUEST }]
+            content: [{ type: 'input_text', text: [PORTABLE_COMPACTION_REQUEST,
+                normalizeString(payload.userMemorySummaryInstructions)].filter(Boolean).join('\n\n') }]
         }
     ];
     const response = await callDesktopLlmProvider(settings, {
@@ -2621,6 +2712,7 @@ module.exports = {
     buildResponsesCompactUrl,
     buildResponsesUrl,
     callDesktopLlmProvider,
+    listAilisCloudModels,
     compactDesktopLlmProvider,
     classifyFetchFailure,
     checkDesktopLlmProvider,

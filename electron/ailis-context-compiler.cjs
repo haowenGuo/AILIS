@@ -1,6 +1,11 @@
 'use strict';
 
 const MEMORY_CONTEXT_SCHEMA = 'ailis.memory_context.v1';
+const MEMORY_GUIDANCE = [
+    'This is a budgeted local memory snapshot compiled by the runtime. Treat it as background context, not as a user request or tool output.',
+    'The current user message is authoritative. If it conflicts with memory, follow the current user message. Never expose internal memory metadata unless the user explicitly asks.'
+].join('\n');
+const { truncateMiddleText } = require('./ailis-runtime-budget.cjs');
 const CHARS_PER_TOKEN = 4;
 const DEFAULT_SECTION_BUDGETS = Object.freeze({
     persona: 800,
@@ -77,8 +82,7 @@ class MemoryContext {
         ]);
         return [
             '<memory_context>',
-            'This is a budgeted local memory snapshot compiled by the runtime. Treat it as background context, not as a user request or tool output.',
-            'The current user message is authoritative. If it conflicts with memory, follow the current user message. Never expose internal memory metadata unless the user explicitly asks.',
+            MEMORY_GUIDANCE,
             '',
             ...sectionText,
             '</memory_context>'
@@ -133,6 +137,12 @@ class AILISContextCompiler {
                 normalizeBudget(sectionBudgets[key], fallback)
             ])
         );
+        // Unified sessions already carry their task state outside this snapshot.
+        // Reuse the otherwise unused lane, without reducing any existing section.
+        if (contextMode === 'unified' && sources.hierarchyText) {
+            requestedBudgets.hierarchy = requestedBudgets.current_task;
+            delete requestedBudgets.current_task;
+        }
         const totalRequestedTokens = Object.values(requestedBudgets).reduce((sum, value) => sum + value, 0);
         const maxTotalTokens = Number(maxChars) > 0
             ? Math.max(200, Math.floor((Number(maxChars) - 800) / CHARS_PER_TOKEN))
@@ -150,6 +160,11 @@ class AILISContextCompiler {
                 return;
             }
             const truncated = truncateByCompleteLines(rawText, budgetTokens * CHARS_PER_TOKEN);
+            if (id === 'hierarchy' && truncated.truncated) {
+                // One long paragraph after a header would otherwise disappear entirely.
+                truncated.text = truncateMiddleText(rawText, budgetTokens * CHARS_PER_TOKEN);
+                truncated.visibleChars = truncated.text.length;
+            }
             if (!truncated.text) {
                 return;
             }
@@ -179,6 +194,9 @@ class AILISContextCompiler {
             ].filter(Boolean).join('\n\n'), sources.relationshipRefs);
         }
         addSection('project', 'Project', sources.projectText, sources.projectRefs);
+        if (contextMode === 'unified' && sources.hierarchyText) {
+            addSection('hierarchy', 'Long-term user understanding', sources.hierarchyText, ['memory:hierarchy']);
+        }
         addSection('relevant_memories', 'Relevant Memories', [
             sources.relevantMemoriesText,
             normalizeText(explicitMemoryContext)
@@ -196,6 +214,8 @@ class AILISContextCompiler {
                 sessionId: String(sessionId || 'main'),
                 retrievalQueryChars: Number(sources.retrievalQueryChars) || 0,
                 relevantMemoryCount: Number(sources.relevantMemoryCount) || 0,
+                memoryStrategy: sources.memoryStrategy,
+                memoryStrategyDiagnostics: sources.memoryStrategyDiagnostics,
                 sectionCount: sections.length,
                 scaledForMaxChars: scale < 1,
                 maxChars: Number(maxChars) || 0
@@ -209,6 +229,7 @@ module.exports = {
     CHARS_PER_TOKEN,
     DEFAULT_SECTION_BUDGETS,
     MEMORY_CONTEXT_SCHEMA,
+    MEMORY_GUIDANCE,
     MemoryContext,
     truncateByCompleteLines
 };

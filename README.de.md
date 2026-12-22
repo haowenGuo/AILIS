@@ -1,20 +1,17 @@
-# AILIS
+<div align="center">
+  <img width="156" alt="AILIS" src="Resources/Emotes/ailis/wave.png">
+  <h1>AILIS · 1.8.0</h1>
+  <p><strong>Ein KI-Begleiter zum Reden und Arbeiten auf dem Desktop.</strong></p>
+  <p><a href="https://github.com/haowenGuo/AILIS/releases/tag/v1.8.0"><strong>Herunterladen</strong></a> · <a href="docs/releases/v1.8.0.md">Versionshinweise</a> · <a href="docs/README.md">Handbuch</a></p>
+  <p><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a></p>
+</div>
 
-Dieses Handbuch beschreibt den aktuellen Quellcode mit dem vereinheitlichten Agent. [Version 1.4.2](https://github.com/haowenGuo/AILIS/releases/tag/v1.4.2) enthält neue Chat- und Einstellungsoberflächen sowie ASR-Korrekturen. Unity und große Sprach- oder Modelllaufzeiten sind nicht enthalten. Voraussetzungen stehen in den [Versionshinweisen](docs/releases/v1.4.2.md).
+Wähle in den Einstellungen eine Modellverbindung und einen Arbeitsordner. Bitte AILIS zunächst, zwei Dokumente zu vergleichen, ohne sie zu ändern.
 
-AILIS ist eine Desktop-Anwendung für Text- und Sprachdialoge, Aufgaben mit Werkzeugen, dauerhaften Kontext und einen R12 Live2D-Avatar.
+Version 1.8 kombiniert die Live2D-Figur R12 (21 Bewegungen, 17 Gesichtsausdrücke) mit dem V3-Protokoll für kompatible Verbindungen. AILIS kann Gespräche zusammenfassen und bei Bedarf frühere Nachrichten suchen. Die bearbeitbare TypeScript-Schicht aus Version 1.7 bleibt erhalten.
 
-## Starten
+Die Pakete für Windows x64, Linux x64 und macOS (Intel und Apple Silicon) enthalten Whisper Small zur lokalen Spracherkennung. Online-Modelle und externe Sprachausgabe benötigen Internet. Prüfe Zugriffsrechte und Dateiinhalte vor der Übermittlung.
 
-Im Stammverzeichnis des Repositorys mit pnpm 10.33.0:
+**[Testergebnisse](docs/evaluation.md)** · GAIA: 165 Aufgaben abgeschlossen, 126 automatische Treffer (76,36 %), 39 noch zu prüfen. LoCoMo: 1.315 / 1.540 (85,39 %) in der Blindbewertung. Die Ergebnisse stammen aus Projektläufen, nicht aus Tests der Installationspakete.
 
-```powershell
-pnpm install --frozen-lockfile
-pnpm desktop:dev
-```
-
-Konfigurieren Sie einen Modelldienst im Kontrollfenster. Sprache, Bildverarbeitung und externe Werkzeuge benötigen eigene Einstellungen und Abhängigkeiten.
-
-[Chinesisches Handbuch](docs/README.md) · [English](README.md) · [Mitwirken](CONTRIBUTING.md) · [Lizenz](LICENSE)
-
-Das ausführliche technische Handbuch wird zentral auf Chinesisch gepflegt. Für externe Modelle und Ressourcen gelten eigene Nutzungsbedingungen.
+[MIT](LICENSE) · [R12 / Live2D](installer/R12-THIRD-PARTY-NOTICES.txt) · [Development](docs/engineering/development.md)

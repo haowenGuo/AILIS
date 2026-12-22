@@ -5,6 +5,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import {spawn,execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import periphery from './verify-packaged-periphery.cjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const release=path.join(root,'release');
 const key=`${process.platform}-${process.arch}`;
@@ -25,7 +26,10 @@ async function build() {
     const identity={version,commit:git('rev-parse','HEAD'),platform:process.platform,arch:process.arch,files:[]};
     const required=['electron/main.cjs','electron/ailis-gateway.cjs','electron/agent-loop/runner.cjs',
         'electron/ailis-runtime-budget.cjs',
-        'electron/ailis-spoken-reply.cjs','electron/r12-performance.mjs',
+        'electron/ailis-spoken-reply.cjs','electron/r12-performance.mjs','electron/ailis-memory-summary.cjs',
+        'electron/codex-cli-contract.cjs','electron/codex-cli-runtime.cjs','electron/codex-exec-client.cjs',
+        'electron/codex-exec-runtime.cjs','electron/codex-cli-tools-0.178.0-alpha.5.json',
+        'electron/ailis-hierarchical-user-memory.cjs','electron/ailis-memory-store.cjs',
         'electron/ailis-code-mode-runtime.cjs','electron/ailis-code-mode-worker.cjs','electron/codex-code-mode-protocol.cjs',
         'electron/ailis-platform-adapter.cjs','electron/ailis-local-patch.cjs','electron/local-asr-manager.cjs',
         'electron/voice-runtime-bootstrap.cjs','electron/desktop_asr_worker.py',
@@ -33,12 +37,15 @@ async function build() {
         'electron/codex-native-instructions.cjs','electron/prompts/codex-gpt-5.6.instructions.md',
         'electron/desktop-llm-provider.cjs','electron/ailis-provider-diagnostics.cjs',
         'electron/ailis-vision-model-router.cjs','electron/codex-model-bridge.cjs',
-        'scripts/mcp-ailis-research-server.cjs'];
+        'scripts/mcp-ailis-research-server.cjs', ...periphery.sourceFiles];
     for(const file of required)identity.files.push({file,sha256:await sha(path.join(root,file))});
     await fs.mkdir(release,{recursive:true});
     await fs.writeFile(path.join(release,`source-identity-${key}.json`),JSON.stringify(identity,null,2));
     await run(process.execPath,[path.join(root,'scripts/prepare-native-node.cjs')]);
     await pnpm('build:desktop');
+    const smokeArgs=['--test','tests/periphery-v17-smoke.cjs'];
+    if(process.platform==='linux')await run('xvfb-run',['-a',process.execPath,...smokeArgs]);
+    else await run(process.execPath,smokeArgs);
     // Verify the actual built chat UI as well as the host implementation.
     async function recordDist(dir) {
         for (const item of await fs.readdir(dir,{withFileTypes:true})) {
@@ -73,7 +80,7 @@ async function build() {
     await fs.writeFile(path.join(release,`AILIS-Release-${version}-${key}.json`),JSON.stringify({
         ...identity,buildOS:os.release(),builtAt:new Date().toISOString(),artifacts:files,
         signing:process.platform==='darwin'?'ad-hoc; not Developer ID signed or notarized':'not publisher signed',
-        included:['application','bundled R12 Live2D character and licensed runtime','private Python 3.12.10','CPU inference dependencies','complete Whisper Small model'],
+        included:['application','editable periphery host and factory templates','bundled R12 Live2D character and licensed runtime','private Python 3.12.10','CPU inference dependencies','complete Whisper Small model'],
         excluded:['CUDA','CosyVoice','local TTS model','user configuration','API keys']},null,2));
 }
 async function verify({unpacked=false}={}) {

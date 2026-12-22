@@ -18,7 +18,6 @@ const {
 } = require('./ailis-runtime-budget.cjs');
 
 const DEFAULT_TOOL_OUTPUT_CHARS = 24000;
-const DEFAULT_MAX_INPUT_IMAGES = 8;
 const IMAGE_CONTENT_OMITTED_PLACEHOLDER = 'image content omitted because you do not support image input';
 
 function resolveToolOutputChars(value, fallback = DEFAULT_TOOL_OUTPUT_CHARS) {
@@ -91,6 +90,11 @@ function messageText(item = {}) {
         .filter(Boolean)
         .join('\n')
         .trim();
+}
+
+function isLegacyMemorySnapshot(item) {
+    return item?.type === 'message' && item.role === 'developer' &&
+        item.content?.length === 1 && item.content[0]?.text?.trimStart().startsWith('<memory_context>');
 }
 
 function isRuntimeContextMessage(item = {}) {
@@ -359,6 +363,20 @@ class ContextManager {
         return this.items.map(cloneJson);
     }
 
+    get itemCount() {
+        return this.items.length;
+    }
+
+    // Internal predicates inspect owned items without snapshotting the history.
+    // Callers that need an item receive a detached copy of the match.
+    findLastItem(test) {
+        return cloneJson(this.items.findLast(test));
+    }
+
+    anyItem(test) {
+        return this.items.some(test);
+    }
+
     replace(items = [], referenceContextItem = this.reference_context_item) {
         this.items = [];
         this.setTokenInfo(null);
@@ -414,9 +432,11 @@ class ContextManager {
         return cloneJson(item);
     }
 
-    clone() {
+    clone({ appendOnlyMemory = false } = {}) {
         return new ContextManager({
-            items: this.rawItems(),
+            // Project old snapshots out of the model input, not the saved
+            // transcript. Never filter user messages, even if they quote a tag.
+            items: appendOnlyMemory ? this.items.filter(item => !isLegacyMemorySnapshot(item)) : this.items,
             history_version: this.history_version,
             token_info: this.token_info,
             token_usage_anchor: this.token_usage_anchor,
@@ -427,19 +447,17 @@ class ContextManager {
 
     forPrompt(options = {}) {
         const { inputModalities = [] } = options || {};
-        const clone = this.clone();
+        const clone = this.clone(options);
         clone.normalizeHistory(inputModalities);
         clone.compactForBudget(options);
-        clone.limitInputImages(options.maxInputImages);
         return clone.rawItems();
     }
 
     forPromptPackage(options = {}) {
         const { inputModalities = [] } = options || {};
-        const clone = this.clone();
+        const clone = this.clone(options);
         clone.normalizeHistory(inputModalities);
         clone.compactForBudget(options);
-        clone.limitInputImages(options.maxInputImages);
         return clone.buildContextPackage(options);
     }
 
@@ -517,6 +535,7 @@ class ContextManager {
         const personaMode = contextMode === 'persona';
         const persistentTaskAgentSession = ['task_agent_session', 'unified_session'].includes(contextMode);
         const contextMessages = this.items
+            .filter(item => !options.appendOnlyMemory || !isLegacyMemorySnapshot(item))
             .filter((item) => persistentTaskAgentSession
                 ? isRuntimeContextMessage(item) && !isSessionCheckpointMessage(item)
                 : isRuntimeContextMessage(item))
@@ -708,55 +727,6 @@ class ContextManager {
         }
     }
 
-    limitInputImages(maxImages = DEFAULT_MAX_INPUT_IMAGES) {
-        const configured = Number(maxImages);
-        const limit = Number.isFinite(configured)
-            ? Math.max(0, Math.min(DEFAULT_MAX_INPUT_IMAGES, Math.trunc(configured)))
-            : DEFAULT_MAX_INPUT_IMAGES;
-        let kept = 0;
-        const keepNewestImages = (content = []) => {
-            const next = [];
-            for (let index = (Array.isArray(content) ? content.length : 0) - 1; index >= 0; index -= 1) {
-                const part = content[index];
-                if (part?.type !== 'input_image') {
-                    next.unshift(cloneJson(part));
-                    continue;
-                }
-                if (kept < limit) {
-                    kept += 1;
-                    next.unshift(cloneJson(part));
-                }
-            }
-            return next.filter(Boolean);
-        };
-        for (let index = this.items.length - 1; index >= 0; index -= 1) {
-            const item = this.items[index];
-            if (item?.type === 'function_call_output' || item?.type === 'custom_tool_call_output') {
-                const normalized = FunctionCallOutputPayload.normalize(item.output);
-                if (normalized.body?.kind === 'content_items') {
-                    this.items[index] = {
-                        ...cloneJson(item),
-                        output: FunctionCallOutputPayload.fromContentItems(
-                            keepNewestImages(normalized.body.value),
-                            { success: normalized.success }
-                        )
-                    };
-                }
-                continue;
-            }
-            if (item?.type === 'message' && Array.isArray(item.content)) {
-                const content = keepNewestImages(item.content);
-                this.items[index] = {
-                    ...cloneJson(item),
-                    content: content.length
-                        ? content
-                        : [ContentItem.inputText('older image omitted from the current model view')].filter(Boolean)
-                };
-            }
-        }
-        return kept;
-    }
-
     ensureCallOutputsPresent() {
         const outputIds = new Set(this.items.filter(isOutputItem).map(callIdOf).filter(Boolean));
         const insertions = [];
@@ -822,29 +792,31 @@ class ContextManager {
     stripImagesWhenUnsupported() {
         this.items = this.items.map((item) => {
             if (item?.type === 'message') {
-                const content = (Array.isArray(item.content) ? item.content : [])
+                const parts = Array.isArray(item.content) ? item.content : [];
+                if (parts.length && parts.every((part) => part && part.type !== 'input_image')) return item;
+                const content = parts
                     .map((part) => part?.type === 'input_image'
                         ? ContentItem.inputText(IMAGE_CONTENT_OMITTED_PLACEHOLDER)
-                        : cloneJson(part))
+                        : part)
                     .filter(Boolean);
                 return {
-                    ...cloneJson(item),
+                    ...item,
                     content: content.length ? content : [ContentItem.inputText(IMAGE_CONTENT_OMITTED_PLACEHOLDER)].filter(Boolean)
                 };
             }
             if (item?.type === 'function_call_output' || item?.type === 'custom_tool_call_output') {
                 return {
-                    ...cloneJson(item),
+                    ...item,
                     output: stripImagesFromFunctionOutput(item.output)
                 };
             }
             if (item?.type === 'image_generation_call') {
                 return {
-                    ...cloneJson(item),
+                    ...item,
                     result: ''
                 };
             }
-            return cloneJson(item);
+            return item;
         });
     }
 

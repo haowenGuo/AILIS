@@ -1,10 +1,13 @@
 'use strict';
 
 const fs = require('fs');
+const { billingSettings, withBilling } = require('./hosted-billing-context.cjs');
 const path = require('path');
 const { createHash, randomUUID } = require('crypto');
 const { AILISGateway } = require('./ailis-gateway.cjs');
 const { callDesktopLlmProvider } = require('./desktop-llm-provider.cjs');
+const { resolveCloudRoute } = require('./hosted-cloud-models.cjs');
+const { LocalConnectorHub, createLocalConnectorTool } = require('./ailis-local-connector.cjs');
 
 const DEFAULT_MAX_ACTIVE_TENANTS = 6;
 const DEFAULT_IDLE_TTL_MS = 30 * 60 * 1000;
@@ -131,10 +134,14 @@ function sanitizeHostedLlmRequest(payload = {}) {
 function sanitizeAgentRequest(payload = {}, record) {
     const input = payload && typeof payload === 'object' ? payload : {};
     const sanitizedInput = { ...input };
+    const runLlmSettings = billingSettings(record.llmSettings, input);
     const context = input.context && typeof input.context === 'object'
         ? { ...input.context }
         : {};
     for (const key of [
+        '_billing',
+        '_cloudModel',
+        'cloudModel',
         'workspace',
         'workspaceDir',
         'workspaceRoot',
@@ -179,7 +186,7 @@ function sanitizeAgentRequest(payload = {}, record) {
         directToolExecutor: true,
         maxAgentSteps,
         agentRole,
-        llmSettings: { ...record.llmSettings },
+        llmSettings: { ...runLlmSettings },
         context: {
             ...context,
             hostedRuntime: true,
@@ -194,7 +201,7 @@ function sanitizeAgentRequest(payload = {}, record) {
             projectRoot: record.projectRoot,
             taskAgentRoutingOwned: true,
             deferTaskHandoff: false,
-            llmSettings: { ...record.llmSettings }
+            llmSettings: { ...runLlmSettings }
         }
     };
 }
@@ -244,10 +251,13 @@ class AILISHostedRuntimeManager {
             90 * 24 * 60 * 60 * 1000
         );
         this.llmSettings = options.llmSettings || resolveHostedLlmSettings(options.env || process.env);
+        this.resolveCloudRoute = model => resolveCloudRoute(this.llmSettings, model, options.env || process.env);
         this.gatewayFactory = typeof options.gatewayFactory === 'function'
             ? options.gatewayFactory
             : (gatewayOptions) => new AILISGateway(gatewayOptions);
         this.runtimes = new Map();
+        this.localConnectorHub = (options.localConnectorEnabled ?? process.env.AILIS_LOCAL_CONNECTOR_ENABLED === 'true')
+            ? new LocalConnectorHub() : null;
         this.eventLogs = new Map();
         this.eventSeq = new Map();
         this.attachmentWriteChains = new Map();
@@ -283,8 +293,7 @@ class AILISHostedRuntimeManager {
             workspaceRoot,
             auditDir: stateRoot,
             emberHarnessEnabled: process.env.AILIS_HOSTED_EMBER_ENABLED === 'true',
-            profileCurationEnabled: true,
-            profileCurationLlm: (payload) => callDesktopLlmProvider(record.llmSettings, payload || {}),
+            profileCurationLlm: (payload) => callDesktopLlmProvider(billingSettings(record.llmSettings), payload || {}),
             getDefaultContext: () => ({
                 hostedRuntime: true,
                 workspace: workspaceRoot,
@@ -444,7 +453,16 @@ class AILISHostedRuntimeManager {
         record.activeRuns += 1;
         record.lastUsedAt = Date.now();
         try {
-            const request = sanitizeAgentRequest(payload, record);
+            const llmSettings = await this.resolveCloudRoute(payload._cloudModel);
+            const request = sanitizeAgentRequest(payload, { ...record, llmSettings });
+            delete request.context.localConnectorLease;
+            if (payload.localConnectorLease) {
+                if (!this.localConnectorHub) throw Object.assign(new Error('local_connector_disabled'), { statusCode: 503 });
+                this.localConnectorHub.require(tenantId, payload.localConnectorLease);
+                request.context.localConnectorLease = payload.localConnectorLease;
+                if (!record.gateway.gatewayToolRuntimeRegistry.has('local_computer'))
+                    record.gateway.gatewayToolRuntimeRegistry.register(createLocalConnectorTool(this.localConnectorHub, tenantId));
+            }
             if (typeof options.onTextDelta === 'function') {
                 request.onTextDelta = options.onTextDelta;
             }
@@ -454,7 +472,7 @@ class AILISHostedRuntimeManager {
             if (typeof options.onTaskRoute === 'function') {
                 request.onTaskRoute = options.onTaskRoute;
             }
-            return await record.gateway.runAgent(request);
+            return await withBilling(payload, () => record.gateway.runAgent(request));
         } finally {
             record.activeRuns = Math.max(0, record.activeRuns - 1);
             record.lastUsedAt = Date.now();
@@ -544,18 +562,20 @@ class AILISHostedRuntimeManager {
             }
             outerRunId = normalizeString(result.runId || result.backgroundTask?.runId);
             const decidedRoute = routeMode || await waitFor(routePromise, routeTimeoutMs);
-            if (decidedRoute !== 'chat') {
+            if (decidedRoute !== 'chat' && !payload.localConnectorLease) {
                 return {
                     ...result,
                     ...(decidedRoute ? { taskRoute: decidedRoute } : {})
                 };
             }
             if (!finishedRunIds.has(outerRunId)) {
-                await waitFor(finishedPromise, chatTimeoutMs);
+                // A browser-held local lease must stay alive until deferred work finishes.
+                // Returning the handoff immediately would revoke its native grant mid-task.
+                await waitFor(finishedPromise, payload.localConnectorLease ? 15 * 60000 : chatTimeoutMs);
             }
             return {
                 ...result,
-                taskRoute: 'chat'
+                taskRoute: decidedRoute || result.taskRoute
             };
         } finally {
             record.gateway.off?.('event', onEvent);
@@ -617,9 +637,10 @@ class AILISHostedRuntimeManager {
 
     async runLlmChatCompletion(payload = {}, options = {}) {
         const request = sanitizeHostedLlmRequest(payload);
-        const result = await callDesktopLlmProvider(this.llmSettings, {
+        const llmSettings = await this.resolveCloudRoute(payload._cloudModel);
+        const result = await callDesktopLlmProvider(llmSettings, {
             ...request,
-            timeoutMs: this.llmSettings.timeoutMs,
+            timeoutMs: llmSettings.timeoutMs,
             ...(typeof options.onTextDelta === 'function'
                 ? { onTextDelta: options.onTextDelta }
                 : {})

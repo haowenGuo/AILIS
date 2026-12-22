@@ -1,4 +1,5 @@
 const { getToolContract } = require('./ailis-tool-contracts.cjs');
+const { requestUserInputSpec } = require('./ailis-request-user-input.cjs');
 const {
     compactToolSchema,
     truncateMiddleText
@@ -36,6 +37,13 @@ const OUTPUT_STORE_TOOL_EXPOSURE = isExperimentalOutputStoreToolsEnabled()
 const EXTENDED_RUNTIME_TOOL_EXPOSURE = AILIS_TOOL_EXPOSURE.DEFERRED;
 
 const AILIS_RUNTIME_TOOL_DEFINITIONS = Object.freeze([
+    Object.freeze({
+        id: 'request_user_input', label: 'request_user_input',
+        description: requestUserInputSpec.description,
+        sectionId: 'runtime', route: 'ailis-gateway', materialized: true,
+        status: 'available', needsApproval: false, strict: false,
+        exposure: AILIS_TOOL_EXPOSURE.DIRECT
+    }),
     Object.freeze({
         id: 'update_plan',
         label: 'update_plan',
@@ -241,12 +249,12 @@ const AILIS_RUNTIME_TOOL_DEFINITIONS = Object.freeze([
     Object.freeze({
         id: 'self_evolution',
         label: 'self_evolution',
-        description: 'Analyze AILIS usage, preferences, tool bottlenecks, and capability gaps; create gated self-improvement proposals that can be reviewed and applied from the agent loop.',
+        description: 'Modify AILIS itself at the user request, including installed desktop UI and Harness source. get_environment then create_change; read_change_file/search_change, patch_change (apply_patch format), validate_change (build and optional tests), request_apply. Candidates are separate from the installed app; only native user confirmation activates/restarts. Harness changes require official paired regression. request_rollback restores the prior program, not user data. Also analyze preferences and capability proposals.',
         sectionId: 'runtime',
         route: 'ailis-runtime',
         materialized: true,
         status: 'available',
-        needsApprovalActions: Object.freeze(['apply_proposal']),
+        needsApprovalActions: Object.freeze(['apply_proposal', 'validate_change']),
         exposure: EXTENDED_RUNTIME_TOOL_EXPOSURE
     })
 ]);
@@ -351,6 +359,8 @@ function createModelFacingParameters(definition = {}, contract = null) {
 }
 
 function createAilisFunctionToolSpec(definition = {}) {
+    // Preserve the public contract, including strict:false and nested descriptions.
+    if (definition.id === 'request_user_input') return cloneJson(requestUserInputSpec);
     const contract = getToolContract(definition.id);
     const deferred = definition.exposure === AILIS_TOOL_EXPOSURE.DEFERRED;
     const outputSchema = definition.id !== 'followup_task' && !deferred && contract?.returns

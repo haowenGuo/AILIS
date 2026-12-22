@@ -80,28 +80,42 @@ async function readWorkspaceArtifact(host, href, remainingBytes) {
 }
 
 async function registerFinalArtifacts(host, sessionId, runId, text) {
-    if (!text.includes('[')) return;
+    if (!text.includes('[') && !text.includes('visualize')) return;
     const { markdownResourceLinks } = await import('../shared/markdown.mjs');
     const references = markdownResourceLinks(text, MAX_FILES);
     let totalBytes = 0; const registered = new Map();
-    for (const { href } of references) {
+    for (const { href, visualization } of references) {
         let item;
         try {
             const requested = path.resolve(host.gateway.resolveToolPath(localTarget(href, host.gateway.workspaceRoot), host.gateway.workspaceRoot, 'path', {}));
             const existing = registered.get(requested);
-            if (existing) { existing.hrefs.push(href); host.record(sessionId, { type: 'item', runId, item: existing }); continue; }
+            if (existing) {
+                if (visualization) validateVisualization(existing.data, existing.mime);
+                existing.item.hrefs.push(href);
+                if (visualization) existing.item.visualizationHrefs = [...(existing.item.visualizationHrefs || []), href];
+                host.record(sessionId, { type: 'item', runId, item: existing.item }); continue;
+            }
             const { target, data, mime } = await readWorkspaceArtifact(host, href, MAX_TOTAL_BYTES - totalBytes);
+            if (visualization) validateVisualization(data, mime);
             const file = host.load(sessionId).runs.find(run => run.id === runId)?.items.findLast(item => item.kind === 'file' && path.resolve(item.path) === target);
             item = { id: file?.id || `artifact_${randomUUID()}`, kind: file ? 'file' : 'artifact',
                 name: path.basename(target), hrefs: [href], artifactRef: host.resource(data, mime), artifactStatus: 'ready',
-                artifactNote: '最终回复引用的文件快照；不代表此文件由本任务创建。' };
-            totalBytes += data.length; registered.set(target, item);
+                artifactNote: '最终回复引用的文件快照；不代表此文件由本任务创建。',
+                ...(visualization ? { visualizationHrefs: [href] } : {}) };
+            totalBytes += data.length; registered.set(target, { item, data, mime });
         } catch (error) {
             item = { id: `artifact_${randomUUID()}`, kind: 'artifact', name: href, hrefs: [href], artifactStatus: 'unavailable',
+                ...(visualization ? { visualizationHrefs: [href] } : {}),
                 artifactError: error.code === 'ENOENT' ? '引用的文件不存在，未生成下载地址' : error.code ? '文件无法读取' : error.message };
         }
         host.record(sessionId, { type: 'item', runId, item });
     }
+}
+
+function validateVisualization(data, mime) {
+    if (mime !== 'text/html' || data.length > 1024 * 1024) throw new Error('内嵌交互内容必须为不超过 1 MiB 的 HTML 片段');
+    const source = new TextDecoder('utf-8', { fatal: true }).decode(data);
+    if (!source.trim() || /<!doctype\s|<\s*(?:html|head|body)(?:\s|>)/i.test(source)) throw new Error('内嵌交互内容需要非空 HTML 片段，不是完整网页');
 }
 
 module.exports = { registerFinalArtifacts, resourceMime, readWorkspaceArtifact, MAX_FILE_BYTES, MAX_TOTAL_BYTES, MAX_FILES };

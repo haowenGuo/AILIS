@@ -7,3 +7,18 @@ These rules are hard constraints for Agent and Harness development in this repos
 3. The Harness is an operating system for the model, not a cage around it. Focus deterministic code on context assembly, lifecycle state, permissions, budgets, MCP reliability, tool contracts, durable references, and observability. Let the model decide what a request means, whether evidence is sufficient, and what action to take next.
 
 Allowed deterministic guards include schema validation, permission enforcement, timeout/cost safety limits, lifecycle status recording, and lossless reference preservation. They must report observations back to the model instead of substituting their own semantic plan.
+
+## Official Benchmark Execution
+
+The ten-task comparison in `docs/tool-regression-10.md` is optional, not a
+prerequisite for merging or releasing. Run that suite only when requested.
+
+For new Terminal-Bench evaluations, use the unmodified official Harbor CLI,
+environment backend, scheduler, task definitions, verifier and result files.
+Codex must use Harbor's built-in `codex` adapter and installer. AILIS may use
+only a minimal installed-agent extension to install/start its frozen runtime
+and report usage. See `evals/terminal-bench-4.0/official/README.md`.
+Do not reuse custom controllers, offline Codex installer substitutions,
+StaticOfflineDocker, sidecar replay, or custom model proxy relays from historical
+jobs. If the official backend rejects the host, report the prerequisite failure;
+do not bypass it. Keep old runs unchanged and separate from the new profile.

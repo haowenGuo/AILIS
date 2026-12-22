@@ -102,7 +102,7 @@ test('missing executable is a startup failure with error preserved', async t => 
     const f = await fixture(t);
     const result = await f.call('exec_command', { cmd: 'echo EXE_PROBE', shell: path.join(f.workspace, 'no-such-shell'), yield_time_ms: 1000 });
     assert.equal(result.ok, false);
-    assert.throws(() => f.gateway.codeModeRuntime.projectNestedToolResult('exec_command', result), /ENOENT|no-such-shell/);
+    assert.throws(() => f.gateway.codeModeRuntime.projectNestedToolResult('exec_command', result), /ENOENT|no-such-shell|os error 2\b/);
 });
 
 test('real explicit shell executes in both pipe and PTY modes', async t => {

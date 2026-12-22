@@ -527,7 +527,19 @@ function adaptCodeModeToolSpec(spec = {}) {
 }
 
 function adaptCodeModeToolSpecs(specs = []) {
-    return (Array.isArray(specs) ? specs : []).map(adaptCodeModeToolSpec);
+    // Mirrors codex-rs/tools/src/code_mode.rs::code_mode_name_for_tool_name.
+    // Only the JavaScript projection is flat; the gateway keeps the qualified ID.
+    return (Array.isArray(specs) ? specs : []).flatMap(spec => {
+        if (spec?.type !== 'namespace') return [adaptCodeModeToolSpec(spec)];
+        return spec.tools.map(tool => {
+            const separator = spec.name.endsWith('_') || tool.name.startsWith('_') ? '' : '__';
+            return adaptCodeModeToolSpec({
+                ...tool,
+                name: spec.name + separator + tool.name,
+                x_ailis_dispatch_tool: spec.name + '.' + tool.name
+            });
+        });
+    });
 }
 
 function renderCodeModeToolDefinition(spec = {}) {
@@ -646,5 +658,6 @@ module.exports = {
     getCodeModeProfile,
     normalizeCodeModeIdentifier,
     parseExecSource,
+    renderCodeModeToolDefinition,
     renderJsonSchemaToTypescript
 };

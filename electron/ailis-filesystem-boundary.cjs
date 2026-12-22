@@ -2,6 +2,20 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+function isFullControlContext(context = {}) {
+    const profile = typeof context.permissionProfile === 'string' ? context.permissionProfile :
+        context.permissionProfile?.id || context.permissions || context.policy || context.sandbox;
+    return ['danger-full-access', 'full-access'].includes(typeof profile === 'string' ? profile.trim().toLowerCase() : '') ||
+        context.allowComputerWideAccess === true ||
+        (context.computerControlEnabled === true && context.allowOutsideWorkspace === true);
+}
+
+function protectedRootForPath(target, platform) {
+    const roots = platform.protectedRoots();
+    const find = candidate => roots.find(root => platform.isPathInside(root, candidate));
+    return find(path.resolve(target)) || find(realPathWithMissingTail(target)) || '';
+}
+
 // Resolve the existing ancestor as well as the not-yet-created tail. This
 // catches directory symlinks/junctions without requiring the target to exist.
 function realPathWithMissingTail(target) {
@@ -47,4 +61,4 @@ async function initializeOwnedWorkspace(workspace) {
         throw error;
     }
 }
-module.exports = { assertRealPathInside, realPathWithMissingTail, initializeOwnedWorkspace };
+module.exports = { assertRealPathInside, realPathWithMissingTail, initializeOwnedWorkspace, isFullControlContext, protectedRootForPath };

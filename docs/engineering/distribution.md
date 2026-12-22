@@ -1,6 +1,10 @@
-# 构建与发布
+# 1.8 构建与发布
 
-AILIS 的前端页面、桌面代码和可选运行组件分别构建。发布时先选择产品入口，再确定需要随包提供的依赖和资源。
+以 [Release clean-install gate](../../.github/workflows/release-clean-install.yml) 为正式入口。Windows x64、Linux x64、Mac Intel 与 Apple Silicon 必须在同一提交上原生构建。开发命令和本机未打包目录不能替代验收。
+
+1. 校验锁文件、TypeScript 产物和原生 EXEC。构建时校验 R12 角色资源，准备私有 Python、CPU 依赖、Whisper Small 和唤醒模型。
+2. 检查源代码和安装包的冷启动、包内文件哈希、离线语音与 R12 页面。Windows 增加真实 NSIS 安装、首次启动及卸载。
+3. 使用同一提交的轻量标签和草稿。通过 publish_native_run 复用已验收的产物，核对清单、版本、摘要与更新文件后再公开。保留已发布标签用于回退。
 
 ## 前端目标
 

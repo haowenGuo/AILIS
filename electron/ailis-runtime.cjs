@@ -2,7 +2,9 @@ const fsp = require('fs/promises');
 const fsSync = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
+const { SerialWriteQueue, requireSaved } = require('./ailis-async-writes.cjs');
 const { AILISMcpManager } = require('./ailis-mcp-session.cjs');
+const { AILISPluginManager } = require('./ailis-plugin-manager.cjs');
 const { AILISToolDoctor } = require('./ailis-tool-doctor.cjs');
 const { AILISCapabilityManager } = require('./ailis-capability-manager.cjs');
 const { AILISSelfDebugger } = require('./ailis-self-debugger.cjs');
@@ -565,6 +567,7 @@ class AILISRuntime {
         this.agentExecutor = typeof options.agentExecutor === 'function' ? options.agentExecutor : null;
         this.platformAdapter = createAILISPlatformAdapter(options.platformAdapter || options.platform || {});
         this.runs = new Map();
+        this.transcriptWrites = new SerialWriteQueue();
         this.planState = new Map();
         this.permissionGrants = new Map();
         this.input_queue = new InputQueue();
@@ -588,6 +591,10 @@ class AILISRuntime {
             }),
             defaultServers: options.mcpServers,
             configPath: options.mcpConfigPath
+        });
+        this.pluginManager = new AILISPluginManager({
+            root: path.join(this.auditDir, 'plugins'), mcpManager: this.mcpManager,
+            emitGatewayEvent: (type, payload) => this.emitGatewayEvent(type, payload)
         });
         this.toolDoctor = new AILISToolDoctor({
             workspaceRoot: this.workspaceRoot,
@@ -798,6 +805,7 @@ class AILISRuntime {
 
     async shutdown() {
         await this.agent_control.shutdown();
+        await this.pluginManager.shutdown().catch(() => {});
         await this.mcpManager.shutdown().catch(() => {});
     }
 
@@ -879,25 +887,30 @@ class AILISRuntime {
             ...(item.status ? { status: item.status } : {}),
             payload: redactObject(item.payload || {})
         };
-        await fsp.mkdir(path.dirname(run.transcriptPath), { recursive: true });
-        await fsp.appendFile(run.transcriptPath, `${JSON.stringify(transcriptItem)}\n`, 'utf8');
-        try {
-            this.rawMemoryLedger?.recordRuntimeItem?.(transcriptItem);
-        } catch (error) {
-            this.emitGatewayEvent('raw_memory.error', {
+        return this.transcriptWrites.run(run.transcriptPath, async () => {
+            await fsp.mkdir(path.dirname(run.transcriptPath), { recursive: true });
+            await fsp.appendFile(run.transcriptPath, `${JSON.stringify(transcriptItem)}\n`, 'utf8');
+            try {
+                const ledger = this.rawMemoryLedger;
+                const write = ledger?.recordRuntimeItemAsync || ledger?.recordRuntimeItem;
+                requireSaved(await write?.call(ledger, transcriptItem), 'Raw memory transcript');
+            } catch (error) {
+                this.emitGatewayEvent('raw_memory.error', {
+                    runId: id,
+                    sessionId: transcriptItem.sessionId,
+                    error: error?.message || String(error)
+                });
+                throw error;
+            }
+            this.emitGatewayEvent('runtime.item', {
                 runId: id,
                 sessionId: transcriptItem.sessionId,
-                error: error?.message || String(error)
+                type: transcriptItem.type,
+                seq: transcriptItem.seq,
+                itemId: transcriptItem.id
             });
-        }
-        this.emitGatewayEvent('runtime.item', {
-            runId: id,
-            sessionId: transcriptItem.sessionId,
-            type: transcriptItem.type,
-            seq: transcriptItem.seq,
-            itemId: transcriptItem.id
+            return transcriptItem;
         });
-        return transcriptItem;
     }
 
     async appendContextCompaction(runId, {
@@ -1231,7 +1244,7 @@ class AILISRuntime {
             };
         }
         if (RUNTIME_TOOL_IDS.has(toolId)) {
-            if (toolId === 'update_plan') {
+            if (toolId === 'update_plan' || toolId === 'request_user_input') {
                 return {
                     class: 'control_plane',
                     mutates: false,
@@ -1351,6 +1364,14 @@ class AILISRuntime {
                         'shutdown_server'
                     ].includes(normalizeAction(args.action, 'list_servers')) && args.readOnly !== true,
                 action: normalizeAction(args.action, 'list_servers')
+            };
+        }
+        if (toolId === 'local_computer') {
+            return {
+                class: 'local_connector',
+                mutates: !['file.list', 'file.read', 'screen.capture'].includes(action),
+                requiresApprovalCapable: false,
+                action
             };
         }
         if (FILE_READONLY_TOOLS.has(toolId)) {
@@ -1658,6 +1679,13 @@ class AILISRuntime {
 
     async executeSelfEvolution(args = {}, context = {}) {
         const action = normalizeAction(args.action || args.operation || args.intent, 'analyze');
+        if (require('./ailis-self-update-manager.cjs').SELF_UPDATE_ACTIONS.includes(action)) {
+            const result = this.selfUpdateManager
+                ? await this.selfUpdateManager.execute(action, args, context)
+                : { ok: false, status: 'desktop_required', error: 'Application iteration requires the desktop host.' };
+            return { content: [{ type: 'text', text: JSON.stringify(result) }], isError: !result.ok,
+                details: { action, ...result }, structuredContent: { action, ...result } };
+        }
         const runtime = this.selfEvolutionRuntime;
         if (!runtime) {
             return {
@@ -1790,6 +1818,14 @@ class AILISRuntime {
             computerControlEnabled: context.computerControlEnabled,
             approved: context.approved === true,
             autoConfirm: context.autoConfirm === true,
+            ...(context.distinctAgentTasks ? {
+                distinctAgentTasks: true,
+                requireApprovalForMutations: context.requireApprovalForMutations,
+                executeExternal: context.executeExternal === true,
+                allowOutsideWorkspace: context.allowOutsideWorkspace === true,
+                allowComputerWideAccess: context.allowComputerWideAccess === true,
+                allowSystemMutation: context.allowSystemMutation === true
+            } : {}),
             ...(args.context && typeof args.context === 'object' ? args.context : {}),
             parentRunId: agent.runId,
             parentSessionId: agent.sessionId,
@@ -2000,7 +2036,7 @@ class AILISRuntime {
         }
         if (action === 'list_resources') {
             const server = normalizeString(args.server || args.serverId);
-            const resources = await this.mcpManager.listResources(server, args.timeoutMs || context.timeoutMs);
+            const resources = await this.mcpManager.listResources(server, args.timeoutMs || context.timeoutMs, args.params);
             return {
                 content: [
                     {

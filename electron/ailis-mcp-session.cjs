@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { createHash, randomUUID } = require('node:crypto');
+const { managementError, validateManagementRequest, parseMcpConfigFile } = require('./ailis-mcp-management.cjs');
 const { validateAgainstSchema } = require('./ailis-tool-contracts.cjs');
 const {
     buildAilisMcpToolCallArgs,
@@ -188,7 +190,8 @@ function configFingerprint(config = {}) {
         url: config.url || '',
         headers: normalizeObject(config.headers),
         bearerTokenEnvVar: config.bearerTokenEnvVar || config.bearer_token_env_var || '',
-        env: normalizeObject(config.env)
+        env: normalizeObject(config.env),
+        envMode: config.envMode || ''
     });
 }
 
@@ -294,8 +297,11 @@ class McpStdioSession {
 
         const args = normalizeArray(this.config.args).map(String);
         const cwd = this.resolveCwd();
+        const inheritedEnv = this.config.envMode === 'minimal'
+            ? Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(path|pathext|systemroot|windir|comspec|temp|tmp|home|userprofile|appdata|localappdata|lang|lc_all)$/i.test(key)))
+            : process.env;
         const env = {
-            ...process.env,
+            ...inheritedEnv,
             ...Object.fromEntries(
                 Object.entries(normalizeObject(this.config.env)).map(([key, value]) => [key, String(value)])
             )
@@ -508,12 +514,18 @@ class McpStdioSession {
         }
         const child = this.proc;
         this.status = 'closing';
+        const closed = new Promise((resolve) => {
+            const timer = setTimeout(resolve, 2000);
+            child.once('close', () => { clearTimeout(timer); resolve(); });
+        });
         try {
             child.stdin.end();
         } catch {}
+        if (this.config.gracefulShutdown === true) await closed;
         try {
-            child.kill();
+            if (child.exitCode === null && child.signalCode === null) child.kill();
         } catch {}
+        await closed;
         this.proc = null;
         this.initialized = false;
     }
@@ -710,10 +722,20 @@ class AILISMcpManager {
         this.serverConfigs = new Map();
         this.sessions = new Map();
         this.toolSchemaCache = new Map();
+        this.directoryCache = new Map();
+        this.directoryLoads = new Map();
+        this.activeCalls = new Map();
+        this.managementChecks = new Map();
+        this.configRevision = 'missing';
+        this.initialSources = [builtinServers, process.env.AILIS_MCP_SERVERS_JSON || process.env.AILIS_MCP_SERVERS, defaultServers];
+        this.ownedSources = new Map();
+        this.lockedOwners = new Set();
+        this.protectedServerNames = new Set(this.initialSources.flatMap(source => normalizeMcpServerEntries(source).map(entry => entry.name)));
         this.configPath = normalizeString(configPath || process.env.AILIS_MCP_CONFIG_PATH);
         this.configStoreStatus = this.configPath ? 'not_loaded' : 'disabled';
         this.configStoreError = '';
         this.registerServers(builtinServers);
+        this.builtinResearchConfig = this.serverConfigs.get('ailis_research');
         this.loadConfigFile();
         this.registerServers(process.env.AILIS_MCP_SERVERS_JSON || process.env.AILIS_MCP_SERVERS);
         this.registerServers(defaultServers);
@@ -729,13 +751,13 @@ class AILISMcpManager {
                 return;
             }
             const raw = fs.readFileSync(this.configPath, 'utf8');
-            const state = JSON.parse(raw || '{}');
-            this.registerServers(state.servers || state.mcpServers || state, { persist: false });
+            this.registerServers(parseMcpConfigFile(raw), { persist: false });
+            this.configRevision = createHash('sha256').update(raw).digest('hex');
             this.configStoreStatus = 'loaded';
             this.configStoreError = '';
         } catch (error) {
             this.configStoreStatus = 'load_error';
-            this.configStoreError = error?.message || String(error);
+            this.configStoreError = 'MCP 配置文件无法读取或解析；原文件未修改。';
             this.emitGatewayEvent('mcp.config.error', {
                 action: 'load',
                 path: this.configPath,
@@ -744,18 +766,26 @@ class AILISMcpManager {
         }
     }
 
-    saveConfigFile(reason = 'update') {
+    saveConfigFile(reason = 'update', { configs = this.serverConfigs, expectedRevision = this.configRevision } = {}) {
         if (!this.configPath) {
             return {
                 ok: false,
                 status: 'config_store_disabled'
             };
         }
+        let lockFd;
+        let tmpPath;
+        const lockPath = `${this.configPath}.lock`;
         try {
+            if (this.configStoreStatus === 'load_error') throw managementError('config_invalid', this.configStoreError);
             fs.mkdirSync(path.dirname(this.configPath), { recursive: true });
+            lockFd = fs.openSync(lockPath, 'wx', 0o600);
+            const diskRevision = fs.existsSync(this.configPath) ? createHash('sha256').update(fs.readFileSync(this.configPath)).digest('hex') : 'missing';
+            if (expectedRevision !== this.configRevision || diskRevision !== this.configRevision) throw managementError('config_conflict', '配置已改变，请刷新后重试。');
             const servers = {};
-            for (const [name, config] of this.serverConfigs.entries()) {
-                servers[name] = sanitizeServerConfig(config);
+            for (const [name, config] of configs.entries()) {
+                if (this.protectedServerNames.has(name)) continue;
+                Object.defineProperty(servers, name, { value: sanitizeServerConfig(config), enumerable: true });
             }
             const state = {
                 version: 1,
@@ -764,9 +794,11 @@ class AILISMcpManager {
                 updatedAtIso: new Date().toISOString(),
                 servers
             };
-            const tmpPath = `${this.configPath}.${process.pid}.${Date.now()}.tmp`;
-            fs.writeFileSync(tmpPath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+            tmpPath = `${this.configPath}.${randomUUID()}.tmp`;
+            const serialized = `${JSON.stringify(state, null, 2)}\n`;
+            fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
             fs.renameSync(tmpPath, this.configPath);
+            this.configRevision = createHash('sha256').update(serialized).digest('hex');
             this.configStoreStatus = 'saved';
             this.configStoreError = '';
             this.emitGatewayEvent('mcp.config.saved', {
@@ -780,8 +812,8 @@ class AILISMcpManager {
                 path: this.configPath
             };
         } catch (error) {
-            this.configStoreStatus = 'save_error';
-            this.configStoreError = error?.message || String(error);
+            if (this.configStoreStatus !== 'load_error') this.configStoreStatus = 'save_error';
+            this.configStoreError = error.code === 'config_conflict' ? error.message : '配置未保存；请检查文件权限、配置格式或其他正在保存的窗口。';
             this.emitGatewayEvent('mcp.config.error', {
                 action: 'save',
                 path: this.configPath,
@@ -790,22 +822,29 @@ class AILISMcpManager {
             return {
                 ok: false,
                 status: 'save_error',
+                code: error.code || 'save_error',
                 error: this.configStoreError
             };
+        } finally {
+            if (tmpPath && fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+            if (lockFd !== undefined) {
+                fs.closeSync(lockFd);
+                fs.unlinkSync(lockPath);
+            }
         }
     }
 
     registerServers(raw, options = {}) {
         const entries = normalizeMcpServerEntries(raw);
         for (const { name, config } of entries) {
-            if (config.disabled === true) {
-                continue;
-            }
+            if (this.ownedSources.has(name) && options.owner !== this.ownedSources.get(name)) throw managementError('protected_server', '插件连接只能由所属插件管理。');
+            if (this.serverConfigs.has(name) && JSON.stringify(this.serverConfigs.get(name)) === JSON.stringify({ ...config, name })) continue;
             this.serverConfigs.set(name, {
                 ...config,
                 name
             });
             this.toolSchemaCache.delete(name);
+            this.directoryCache.delete(name);
         }
         if (entries.length && options.persist === true) {
             this.saveConfigFile('register_servers');
@@ -815,11 +854,13 @@ class AILISMcpManager {
 
     removeServer(serverName, options = {}) {
         const name = normalizeString(serverName);
+        if (this.ownedSources.has(name) && options.owner !== this.ownedSources.get(name)) throw managementError('protected_server', '插件连接只能由所属插件管理。');
         if (!name) {
             return false;
         }
         const removed = this.serverConfigs.delete(name);
         this.toolSchemaCache.delete(name);
+        this.directoryCache.delete(name);
         const session = this.sessions.get(name);
         if (session) {
             session.shutdown().catch(() => {});
@@ -834,6 +875,28 @@ class AILISMcpManager {
     registerRuntimeConfigs(args = {}, context = {}) {
         this.registerServers(context.mcpServers || context.mcp || context.mcpServerConfigs);
         this.registerServers(args.servers || args.mcpServers || args.mcp || args.serverConfigs);
+    }
+
+    async replaceOwnedServers(owner, configs) {
+        const existing = [...this.ownedSources].filter(([, value]) => value === owner).map(([name]) => name);
+        const next = normalizeMcpServerEntries(configs);
+        for (const { name } of next) {
+            if (this.serverConfigs.has(name) && this.ownedSources.get(name) !== owner) throw managementError('protected_server', '插件连接名称与已有配置冲突。');
+        }
+        for (const name of existing) {
+            if (this.activeCalls.get(name) > 0) throw managementError('server_busy', '插件仍有工具调用正在执行，请稍后重试。');
+        }
+        for (const name of existing) {
+            await this.shutdown(name);
+            this.removeServer(name, { owner });
+            this.ownedSources.delete(name);
+            this.protectedServerNames.delete(name);
+        }
+        for (const { name, config } of next) {
+            this.ownedSources.set(name, owner);
+            this.protectedServerNames.add(name);
+            this.registerServers([{ name, ...config }], { owner });
+        }
     }
 
     getStatus() {
@@ -855,19 +918,132 @@ class AILISMcpManager {
         );
     }
 
+    managementSnapshot() {
+        return {
+            revision: this.configRevision,
+            storeStatus: this.configStoreStatus,
+            storeError: this.configStoreError,
+            servers: [...this.serverConfigs].map(([name, config]) => {
+                const session = this.sessions.get(name);
+                const directory = this.directoryCache.get(name);
+                let endpoint = config.command || '';
+                if (config.url) {
+                    try { const url = new URL(config.url); endpoint = `${url.origin}${url.pathname}`; }
+                    catch { endpoint = '(invalid URL)'; }
+                }
+                return {
+                    serverId: name,
+                    displayName: config.displayName || name,
+                    ownerId: this.ownedSources.get(name) || '',
+                    transport: config.transport || config.type || (config.url ? 'http' : 'stdio'),
+                    enabled: config.disabled !== true,
+                    managed: !this.protectedServerNames.has(name),
+                    endpoint,
+                    status: config.disabled ? 'disabled' : session?.status || 'configured',
+                    activeCalls: this.activeCalls.get(name) || 0,
+                    toolCount: directory?.tools.length ?? null,
+                    checkedAt: this.managementChecks.get(name)?.at || 0,
+                    check: this.managementChecks.get(name)?.status || '',
+                    hasCredentials: Boolean(Object.keys(config.env || {}).some(key => key !== 'ELECTRON_RUN_AS_NODE') || Object.keys(config.headers || {}).length || config.bearerTokenEnvVar || config.bearer_token_env_var),
+                    editableConfig: config.managed ? {
+                        transport: config.transport, disabled: config.disabled === true,
+                        ...(config.url ? { url: config.url } : { command: config.command, args: config.args, cwd: config.cwd })
+                    } : null
+                };
+            })
+        };
+    }
+
+    async manage(payload) {
+        const { action, params } = validateManagementRequest(payload);
+        const name = params.serverId;
+        if (action === 'mcpServerStatus/list') return this.managementSnapshot();
+        if (action === 'config/mcpServer/reload') {
+            if ([...this.activeCalls.values()].some(count => count > 0)) throw managementError('server_busy', '有 MCP 调用正在执行，请稍后刷新配置。');
+            let state = {};
+            let raw = '';
+            try {
+                if (this.configPath && fs.existsSync(this.configPath)) {
+                    raw = fs.readFileSync(this.configPath, 'utf8');
+                    state = parseMcpConfigFile(raw);
+                }
+            } catch { throw managementError('config_invalid', '配置文件无法读取或解析，已保留当前连接与原文件。'); }
+            const entries = normalizeMcpServerEntries(state);
+            const configs = new Map();
+            for (const source of [this.initialSources[0], entries.map(entry => ({ ...entry.config, name: entry.name })), ...this.initialSources.slice(1)]) {
+                for (const entry of normalizeMcpServerEntries(source)) configs.set(entry.name, { ...entry.config, name: entry.name });
+            }
+            for (const name of this.ownedSources.keys()) configs.set(name, this.serverConfigs.get(name));
+            const old = this.serverConfigs;
+            this.serverConfigs = configs;
+            this.configRevision = raw ? createHash('sha256').update(raw).digest('hex') : 'missing';
+            this.configStoreStatus = raw ? 'loaded' : 'missing';
+            this.configStoreError = '';
+            for (const [id, config] of old) {
+                if (JSON.stringify(config) !== JSON.stringify(configs.get(id))) {
+                    this.directoryCache.delete(id);
+                    this.toolSchemaCache.delete(id);
+                    this.managementChecks.delete(id);
+                    await this.shutdown(id);
+                } else configs.set(id, config);
+            }
+            return this.managementSnapshot();
+        }
+        if (action === 'mcpServer/tools/list') {
+            return { serverId: name, tools: this.directoryCache.get(name)?.tools || [], cached: this.directoryCache.has(name) };
+        }
+        if (action === 'mcpServer/test') {
+            try {
+                await this.shutdownIfIdle(name);
+                const tools = await this.loadDirectory(name, 5000, false);
+                this.managementChecks.set(name, { at: Date.now(), status: 'ready' });
+                return { ok: true, serverId: name, toolCount: tools.length, snapshot: this.managementSnapshot() };
+            } catch (error) {
+                this.managementChecks.set(name, { at: Date.now(), status: 'error' });
+                return { ok: false, code: ['server_disabled', 'server_busy'].includes(error.code) ? error.code : 'connection_failed',
+                    error: error.code === 'server_disabled' ? '连接已停用。' : '连接或工具目录检查失败，请核对服务地址、启动命令与授权。', snapshot: this.managementSnapshot() };
+            }
+        }
+        if (this.protectedServerNames.has(name)) throw managementError('protected_server', '此连接由应用或启动环境配置，不能在面板覆盖。');
+        const old = this.serverConfigs.get(name);
+        if (action !== 'config/mcpServer/write' && !old) throw managementError('server_missing', '连接不存在，请刷新。');
+        if ((this.activeCalls.get(name) || 0) > 0 && !(action === 'config/mcpServer/setEnabled' && params.enabled === false)) {
+            throw managementError('server_busy', '连接有正在执行的调用，暂时不能修改或删除。');
+        }
+        const configs = new Map(this.serverConfigs);
+        if (action === 'config/mcpServer/write') configs.set(name, { ...params.config, name });
+        else if (action === 'config/mcpServer/setEnabled') configs.set(name, { ...old, disabled: !params.enabled });
+        else if (action === 'config/mcpServer/remove') configs.delete(name);
+        const saved = this.saveConfigFile(action, { configs, expectedRevision: params.expectedRevision });
+        if (!saved.ok) throw managementError(saved.code || saved.status, saved.error || '配置不可写。');
+        this.serverConfigs = configs;
+        this.directoryCache.delete(name);
+        this.toolSchemaCache.delete(name);
+        this.managementChecks.delete(name);
+        if (!(this.activeCalls.get(name) > 0)) await this.shutdown(name);
+        this.emitGatewayEvent('mcp.management.changed', { serverId: name, revision: this.configRevision });
+        return this.managementSnapshot();
+    }
+
+    async shutdownIfIdle(name) {
+        if (this.activeCalls.get(name) > 0) throw managementError('server_busy', '连接有正在执行的调用。');
+        await this.shutdown(name);
+    }
+
     resolveServerName(value) {
         const server = normalizeString(value);
         if (server) {
             return server;
         }
-        if (this.serverConfigs.size === 1) {
-            return [...this.serverConfigs.keys()][0];
+        if (this.enabledServerNames().length === 1) {
+            return this.enabledServerNames()[0];
         }
         return '';
     }
 
     async getSession(serverName) {
         const name = this.resolveServerName(serverName);
+        if (this.lockedOwners.has(this.ownedSources.get(name))) throw managementError('server_busy', '插件状态正在改变，请稍后重试。');
         if (!name) {
             throw new Error('mcp_bridge requires server when multiple MCP servers are configured');
         }
@@ -875,6 +1051,7 @@ class AILISMcpManager {
         if (!config) {
             throw new Error(`MCP server is not configured: ${name}`);
         }
+        if (config.disabled === true) throw managementError('server_disabled', 'MCP 连接已停用。');
         const fingerprint = configFingerprint(config);
         let session = this.sessions.get(name);
         if (session && session.fingerprint !== fingerprint) {
@@ -890,32 +1067,78 @@ class AILISMcpManager {
                 config,
                 workspaceRoot: this.workspaceRoot,
                 projectRoot: this.projectRoot,
-                emitGatewayEvent: this.emitGatewayEvent
+                emitGatewayEvent: (type, event) => {
+                    if (type === 'mcp.server.notification' && event.method === 'notifications/tools/list_changed') {
+                        this.directoryCache.delete(name);
+                        this.toolSchemaCache.delete(name);
+                    }
+                    this.emitGatewayEvent(type, event);
+                }
             });
             this.sessions.set(name, session);
         }
         await session.ensureStarted();
+        if (this.serverConfigs.get(name) !== config || config.disabled === true) throw managementError('config_changed', 'MCP 配置已改变，请重新发起调用。');
         return session;
     }
 
-    async listTools(serverName = '', timeoutMs = DEFAULT_MCP_TIMEOUT_MS) {
-        const names = serverName ? [serverName] : [...this.serverConfigs.keys()];
-        const results = [];
-        for (const name of names) {
-            const session = await this.getSession(name);
-            const result = await session.request('tools/list', {}, timeoutMs);
-            const tools = Array.isArray(result?.tools) ? result.tools : [];
-            this.cacheToolSchemas(name, tools);
-            results.push({
-                server: name,
-                tools
-            });
-        }
+    enabledServerNames() {
+        return [...this.serverConfigs].filter(([, config]) => config.disabled !== true).map(([name]) => name);
+    }
+
+    async listTools(serverName = '', timeoutMs = DEFAULT_MCP_TIMEOUT_MS, { useCache = false } = {}) {
+        const names = serverName ? [serverName] : this.enabledServerNames();
+        const results = new Array(names.length);
+        let next = 0;
+        const worker = async () => {
+            while (next < names.length) {
+                const index = next++;
+                const name = names[index];
+                try { results[index] = { server: name, tools: await this.loadDirectory(name, timeoutMs, useCache) }; }
+                catch (error) {
+                    if (serverName) throw error;
+                    results[index] = { server: name, tools: [], error: 'MCP directory unavailable' };
+                }
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(4, names.length) }, worker));
         return results;
     }
 
-    async listToolSpecs(serverName = '', timeoutMs = DEFAULT_MCP_TIMEOUT_MS) {
-        const grouped = await this.listTools(serverName, timeoutMs);
+    async loadDirectory(name, timeoutMs, useCache) {
+        const config = this.serverConfigs.get(name);
+        if (!config || config.disabled === true) throw managementError('server_disabled', 'MCP 连接不存在或已停用。');
+        const cached = this.directoryCache.get(name);
+        if (useCache && cached?.config === config && Date.now() - cached.at < 30000) return cached.tools;
+        const previous = this.directoryLoads.get(name);
+        if (previous?.config === config) return previous.promise;
+        const load = { config };
+        load.promise = (async () => {
+            const session = await this.getSession(name);
+            const tools = [];
+            const cursors = new Set();
+            let cursor;
+            do {
+                if (cursors.size >= 100) throw managementError('directory_limit', 'MCP 工具目录分页过多。');
+                const result = await session.request('tools/list', cursor ? { cursor } : {}, timeoutMs);
+                if (!Array.isArray(result?.tools)) throw managementError('invalid_directory', 'MCP 工具目录格式错误。');
+                tools.push(...result.tools);
+                cursor = result.nextCursor;
+                if (cursor && (typeof cursor !== 'string' || cursors.has(cursor))) throw managementError('invalid_cursor', 'MCP 工具目录游标重复或无效。');
+                if (cursor) cursors.add(cursor);
+            } while (cursor);
+            if (this.serverConfigs.get(name) !== config || config.disabled) throw managementError('config_changed', 'MCP 配置已改变。');
+            this.cacheToolSchemas(name, tools);
+            this.directoryCache.set(name, { config, tools, at: Date.now() });
+            return tools;
+        })();
+        this.directoryLoads.set(name, load);
+        try { return await load.promise; }
+        finally { if (this.directoryLoads.get(name) === load) this.directoryLoads.delete(name); }
+    }
+
+    async listToolSpecs(serverName = '', timeoutMs = DEFAULT_MCP_TIMEOUT_MS, options = {}) {
+        const grouped = await this.listTools(serverName, timeoutMs, options);
         return grouped.flatMap((entry) =>
             (Array.isArray(entry.tools) ? entry.tools : [])
                 .map((tool) => makeMcpToolSpec(entry.server, tool))
@@ -923,8 +1146,32 @@ class AILISMcpManager {
         );
     }
 
+    bundledResearchSpecs(server) {
+        // Only the hosted, unmodified bundled server has a static tools/list.
+        // Never import a script selected by an MCP configuration.
+        const name = 'ailis_research';
+        const config = this.builtinResearchConfig;
+        if (!process.env.AILIS_HOSTED_DATA_ROOT || !config || config.disabled ||
+            this.serverConfigs.get(name) !== config || this.sessions.has(name) ||
+            (server ? server !== name : this.serverConfigs.size !== 1) ||
+            config.transport !== 'stdio' || config.command !== process.execPath ||
+            config.env?.AILIS_RESEARCH_MCP_BUILTIN !== '1' || config.args?.length !== 1 ||
+            config.args[0] !== path.resolve(__dirname, '../scripts/mcp-ailis-research-server.cjs')) {
+            return null;
+        }
+        try {
+            const { TOOLS } = require('../scripts/mcp-ailis-research-server.cjs');
+            if (!Array.isArray(TOOLS) || !TOOLS.length) return null;
+            // Match the stdio JSON boundary; no schema objects are shared across tenants.
+            return JSON.parse(JSON.stringify(TOOLS)).map(tool => makeMcpToolSpec(name, tool))
+                .filter(spec => spec.server && spec.tool);
+        } catch {
+            return null;
+        }
+    }
+
     async searchToolSpecs({ query = '', server = '', limit = 8, timeoutMs = DEFAULT_MCP_TIMEOUT_MS } = {}) {
-        const specs = await this.listToolSpecs(server, timeoutMs);
+        const specs = this.bundledResearchSpecs(server) ?? await this.listToolSpecs(server, timeoutMs, { useCache: true });
         const needle = normalizeString(query).toLowerCase();
         const boundedLimit = Math.max(1, Math.min(Number(limit) || 8, 50));
         if (!needle) {
@@ -962,17 +1209,20 @@ class AILISMcpManager {
         return cache?.get(tool) || null;
     }
 
-    async listResources(serverName = '', timeoutMs = DEFAULT_MCP_TIMEOUT_MS) {
-        const names = serverName ? [serverName] : [...this.serverConfigs.keys()];
+    async listResources(serverName = '', timeoutMs = DEFAULT_MCP_TIMEOUT_MS, options = {}) {
+        const names = serverName ? [serverName] : this.enabledServerNames();
         const results = [];
         for (const name of names) {
             const session = await this.getSession(name);
-            const resourcesResult = await session.request('resources/list', {}, timeoutMs).catch((error) => ({
+            const params = typeof options?.cursor === 'string' ? { cursor: options.cursor } : {};
+            const resourcesResult = options?.kind === 'resourceTemplates' ? {} :
+                await session.request('resources/list', params, timeoutMs).catch((error) => ({
                 resources: [],
                 error: error.message || String(error)
             }));
-            const templatesResult = await session.request('resources/templates/list', {}, timeoutMs).catch(() => ({
-                resourceTemplates: []
+            const templatesResult = options?.kind === 'resources' ? {} :
+                await session.request('resources/templates/list', params, timeoutMs).catch(error => ({
+                resourceTemplates: [], error: options?.kind === 'resourceTemplates' ? error.message : ''
             }));
             results.push({
                 server: name,
@@ -980,7 +1230,9 @@ class AILISMcpManager {
                 resourceTemplates: Array.isArray(templatesResult?.resourceTemplates)
                     ? templatesResult.resourceTemplates
                     : [],
-                error: resourcesResult?.error || ''
+                ...(options?.kind && (resourcesResult.nextCursor || templatesResult.nextCursor)
+                    ? { nextCursor: resourcesResult.nextCursor || templatesResult.nextCursor } : {}),
+                error: resourcesResult?.error || templatesResult?.error || ''
             });
         }
         return results;
@@ -992,7 +1244,7 @@ class AILISMcpManager {
     }
 
     async listPrompts(serverName = '', timeoutMs = DEFAULT_MCP_TIMEOUT_MS) {
-        const names = serverName ? [serverName] : [...this.serverConfigs.keys()];
+        const names = serverName ? [serverName] : this.enabledServerNames();
         const results = [];
         for (const name of names) {
             const session = await this.getSession(name);
@@ -1022,7 +1274,7 @@ class AILISMcpManager {
     }
 
     async healthCheck(serverName = '', timeoutMs = 5000) {
-        const names = serverName ? [serverName] : [...this.serverConfigs.keys()];
+        const names = serverName ? [serverName] : this.enabledServerNames();
         const results = [];
         for (const name of names) {
             const startedAt = Date.now();
@@ -1055,30 +1307,42 @@ class AILISMcpManager {
     }
 
     async callTool({ server, tool, args, meta, timeoutMs }) {
-        const session = await this.getSession(server);
-        const inputSchema = await this.getToolInputSchema(server, tool, timeoutMs || DEFAULT_MCP_TIMEOUT_MS);
-        if (inputSchema && Object.keys(inputSchema).length) {
-            const errors = validateAgainstSchema(args || {}, inputSchema);
-            if (errors.length) {
-                const error = new Error(`MCP tool arguments failed inputSchema validation: ${errors.join('; ')}`);
-                error.details = {
-                    status: 'invalid_mcp_tool_args',
-                    server,
-                    tool,
-                    errors,
-                    inputSchema
-                };
-                throw error;
+        const name = this.resolveServerName(server);
+        this.activeCalls.set(name, (this.activeCalls.get(name) || 0) + 1);
+        try {
+            const session = await this.getSession(server);
+            const inputSchema = await this.getToolInputSchema(server, tool, timeoutMs || DEFAULT_MCP_TIMEOUT_MS);
+            if (inputSchema && Object.keys(inputSchema).length) {
+                const errors = validateAgainstSchema(args || {}, inputSchema);
+                if (errors.length) {
+                    const error = new Error(`MCP tool arguments failed inputSchema validation: ${errors.join('; ')}`);
+                    error.details = {
+                        status: 'invalid_mcp_tool_args',
+                        server,
+                        tool,
+                        errors,
+                        inputSchema
+                    };
+                    throw error;
+                }
+            }
+            const params = {
+                name: tool,
+                arguments: args || {}
+            };
+            if (meta !== undefined) {
+                params._meta = meta;
+            }
+            if (this.serverConfigs.get(name) !== session.config || session.config.disabled === true) throw managementError('config_changed', 'MCP 配置已改变，请重新发起调用。');
+            return await session.request('tools/call', params, timeoutMs || DEFAULT_MCP_TIMEOUT_MS);
+        } finally {
+            const remaining = (this.activeCalls.get(name) || 1) - 1;
+            if (remaining) this.activeCalls.set(name, remaining);
+            else {
+                this.activeCalls.delete(name);
+                if (this.serverConfigs.get(name)?.disabled) await this.shutdown(name);
             }
         }
-        const params = {
-            name: tool,
-            arguments: args || {}
-        };
-        if (meta !== undefined) {
-            params._meta = meta;
-        }
-        return await session.request('tools/call', params, timeoutMs || DEFAULT_MCP_TIMEOUT_MS);
     }
 
     async shutdown(serverName = '') {

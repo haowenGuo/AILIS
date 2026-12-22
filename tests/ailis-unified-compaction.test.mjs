@@ -24,11 +24,12 @@ const memory = [
     '</ailis_semantic_task_memory>'
 ].join('\n');
 
-async function fixture(t, { compactionFailure = '', longHistory = true, providerFailure = false,
-    provider = 'openai-compatible' } = {}) {
+async function fixture(t, { compactionFailure = '', longHistory = true, providerFailure = false, decisionReply = null,
+    provider = 'openai-compatible', combined = false } = {}) {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ailis-unified-compaction-'));
     const options = { port: 0, workspaceRoot: root, projectRoot: path.resolve('.'),
-        auditDir: path.join(root, '.audit'), emberHarnessEnabled: false, profileCurationEnabled: false };
+        auditDir: path.join(root, '.audit'), emberHarnessEnabled: false,
+        ...(combined ? { hierarchicalMemoryEnabled: true, rsiRetrievalEnabled: true } : {}) };
     const gateways = [];
     const makeGateway = () => { const instance = new AILISGateway(options); gateways.push(instance); return instance; };
     let gateway = makeGateway();
@@ -54,7 +55,7 @@ async function fixture(t, { compactionFailure = '', longHistory = true, provider
                 usage: { input_tokens: 200, output_tokens: 50, total_tokens: 250 } }));
             return;
         }
-        response.end(JSON.stringify({ choices: [{ message: { role: 'assistant',
+        response.end(JSON.stringify({ choices: [{ message: !compact && decisionReply ? decisionReply(data, requests.length) : { role: 'assistant',
             content: compact ? (compactionFailure === 'invalid' ? 'Invalid short summary' : memory) : 'Inspection complete.' },
             finish_reason: 'stop' }], usage: { prompt_tokens: 200, completion_tokens: 50, total_tokens: 250 } }));
     });
@@ -81,8 +82,105 @@ async function fixture(t, { compactionFailure = '', longHistory = true, provider
         contextSoftTokenLimit: 10000, contextHardTokenLimit: 20000, contextStopTokenLimit: 100000,
         llmSettings: { provider, baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
             apiKey: 'local-test-only', model: 'test-model', temperature: 0, timeoutMs: 10000 } };
-    return { get gateway() { return gateway; }, requests, context,
+    return { get gateway() { return gateway; }, root, requests, context,
         restart: async () => { await gateway.stop(); gateway = makeGateway(); return gateway; } };
+}
+
+test('default desktop: only Session history grows; restart keeps the prefix and a new Session is isolated', async t => {
+    const f = await fixture(t, { longHistory: false });
+    const calls = [];
+    function watch(g) {
+        assert.equal(g.profileCurationEnabled, false);
+        assert.equal(g.hierarchicalUserMemory, null);
+        for (const [target, name] of [[g.memoryRuntime, 'getContextSources'], [g.memoryRuntime, 'recordTurnAsync'],
+            [g.preferenceState, 'buildPromptContext'], [g, 'scheduleProfileCurationSoon']]) {
+            target[name] = () => { calls.push(name); throw new Error(name); };
+        }
+    }
+    watch(f.gateway);
+    const send = async (id, message) => {
+        const result = await f.gateway.runAgent({ sessionId: id, message, context: f.context });
+        assert.equal(result.status, 'completed', result.error);
+        return f.requests.at(-1).body.messages;
+    };
+    const first = await send(sessionId, 'session-A-only-1425');
+    watch(await f.restart());
+    const next = await send(sessionId, 'second-turn');
+    const other = await send('session-B', 'third-turn');
+    assert.deepEqual(next.slice(0, first.length), first);
+    assert.ok(next.some(x => x.role === 'assistant' && x.content === 'Inspection complete.'));
+    assert.doesNotMatch(JSON.stringify(other), /session-A-only|second-turn|Inspection complete/);
+    for (const messages of [first, next, other]) {
+        assert.equal(messages.filter(x => String(x.content).startsWith('<ailis_persona>')).length, 1);
+        assert.doesNotMatch(JSON.stringify(messages), /<memory_context>|Relevant Memories|Long-term user understanding/);
+    }
+    assert.deepEqual(calls, []);
+    assert.equal(f.gateway.memoryRuntime.state.events.length, 0);
+    const raw = await f.gateway.rawMemoryLedger.replay({ sessionId, limit: 1000 });
+    assert.equal(raw.entries.filter(e => e.type === 'chat.llm_turn').length, 2);
+});
+
+test('old snapshots are excluded from the prompt only, not from checkpoints or quoted user text', async t => {
+    const f = await fixture(t, { longHistory: false });
+    const items = [item('developer', '<memory_context>stale-snapshot</memory_context>'),
+        item('user', '<memory_context>verbatim-user-text</memory_context>'),
+        item('assistant', 'original-answer')];
+    f.gateway.sessionContextStore.commitCheckpoint(sessionId, { items });
+    await f.gateway.runAgent({ sessionId, message: 'continue', context: f.context });
+    const wire = JSON.stringify(f.requests[0].body.messages);
+    assert.doesNotMatch(wire, /stale-snapshot/);
+    assert.match(wire, /verbatim-user-text/);
+    assert.match(wire, /original-answer/);
+    assert.deepEqual(f.gateway.sessionContextStore.getCheckpoint(sessionId).items.slice(0, items.length), items);
+});
+
+test('a persona edit is appended once as configuration and does not become a DeepSeek system message', async t => {
+    const f = await fixture(t, { longHistory: false });
+    const { projectChatRole } = require('../electron/ailis-provider-role-policy.cjs');
+    for (const text of ['first', 'second', 'third']) {
+        if (text === 'second') f.gateway.memoryRuntime.state.blocks.persona.value = 'updated-character';
+        await f.gateway.runAgent({ sessionId, message: text, context: f.context });
+    }
+    const [first, second, third] = f.requests.map(r => r.body.messages);
+    assert.deepEqual(second.slice(0, first.length), first);
+    assert.deepEqual(third.slice(0, second.length), second);
+    const changes = third.filter(m => String(m.content).includes('updated-character'));
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0].role, 'developer');
+    assert.equal(projectChatRole(changes[0], { provider: 'deepseek' }), 'user');
+});
+
+test('append-only keeps read_only and disabled turns out of the raw conversation journal', async t => {
+    const f = await fixture(t, { longHistory: false });
+    for (const memoryPolicy of ['read_only', 'disabled']) {
+        const answer = await f.gateway.runAgent({ sessionId: memoryPolicy, message: 'hello',
+            context: { ...f.context, memoryPolicy } });
+        assert.equal(answer.status, 'completed');
+        const raw = await f.gateway.rawMemoryLedger.replay({ sessionId: memoryPolicy });
+        assert.ok(!raw.entries.some(e => e.type === 'chat.llm_turn'));
+    }
+    assert.doesNotMatch(JSON.stringify(f.requests.at(-1).body.messages), /<ailis_persona>|<memory_context>/);
+});
+
+for (const memoryPolicy of ['read_write', 'read_only', 'disabled']) {
+    test('combined memory: real unified compaction honors ' + memoryPolicy, async t => {
+        const f = await fixture(t, { combined: true });
+        const context = { ...f.context, memoryPolicy };
+        const result = await f.gateway.runAgent({ message: currentRequest, sessionId, context });
+        assert.equal(result.status, 'completed');
+        assert.deepEqual(f.requests.map(r => r.compact), [true, false]);
+        const writable = memoryPolicy === 'read_write';
+        const store = f.gateway.hierarchicalUserMemory;
+        assert.equal(JSON.stringify(f.requests[0].body).includes(store.getCompactionInstructions()), writable);
+        assert.equal(store.getStatus().capturedCount, writable ? 1 : 0);
+        if (!writable) return;
+        assert.equal(store.getStatus().mergeInputTokens, context.contextHardTokenLimit);
+        const next = await f.restart();
+        const prompt = next.memoryRuntime.compileContext({ contextMode: 'unified', message: 'What was inspected?' });
+        assert.match(prompt, /Long-term user understanding/);
+        assert.match(prompt, /evidence-ref-42/);
+        assert.equal(next.memoryRuntime.getStatus().memoryStrategy, 'rsi_protected_set_v1');
+    });
 }
 
 for (const provider of ['openai-compatible', 'openai-responses']) {
@@ -128,6 +226,38 @@ for (const provider of ['openai-compatible', 'openai-responses']) {
     }
 }
 
+test('exec view_image pixels reach the next model request without premature semantic compaction', { timeout: 20000 }, async t => {
+    let source;
+    const f = await fixture(t, { longHistory: false, decisionReply: (_, count) => count === 1
+        ? { role: 'assistant', tool_calls: [{ id: 'inspect-image', type: 'function',
+            function: { name: 'exec', arguments: JSON.stringify({ input: source }) } }] }
+        : { role: 'assistant', content: 'Inspection complete.' } });
+    const imagePath = path.join(f.root, 'large-encoded-image.png');
+    const bytes = Buffer.concat([
+        Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'),
+        Buffer.alloc(1100000)
+    ]);
+    await fs.writeFile(imagePath, bytes);
+    source = `image(await tools.view_image({path: ${JSON.stringify(imagePath)}, detail: "original"}));`;
+    const result = await f.gateway.runAgent({ message: 'Inspect large-encoded-image.png.', sessionId,
+        context: { ...f.context, maxSteps: 4 } });
+    assert.equal(result.status, 'completed', result.displayText);
+    assert.deepEqual(f.requests.map(request => request.compact), [false, false]);
+    assert.equal(result.cost.own.llm.calls, 2);
+    const wireImage = f.requests[1].body.messages.flatMap(message =>
+        Array.isArray(message.content) ? message.content : []).find(part => part.type === 'image_url');
+    assert.ok(wireImage, 'the second HTTP request must carry image pixels');
+    assert.equal(wireImage.image_url.url, `data:image/png;base64,${bytes.toString('base64')}`);
+    const canonicalImage = f.requests[1].checkpoint.items.flatMap(entry => entry.output?.body?.value || [])
+        .find(part => part.type === 'input_image');
+    assert.equal(canonicalImage.image_url, wireImage.image_url.url);
+    assert.equal(canonicalImage.detail, 'original');
+    const transcript = await f.gateway.runtime.readTranscript(result.runId, 2000);
+    assert.equal(transcript.items.some(entry => entry.type === 'agent.context_compaction'), false);
+    const snapshots = transcript.items.filter(entry => entry.type === 'agent.context_snapshot');
+    assert.ok(snapshots.every(entry => !entry.payload.context_package.budgetReport.shouldCompact));
+});
+
 test('provider rejection terminates unlimited-step runs with a visible error after one request', { timeout: 15000 }, async t => {
     const f = await fixture(t, { longHistory: false, providerFailure: true });
     const result = await f.gateway.runAgent({ message: 'Say hello.', sessionId,
@@ -148,6 +278,8 @@ for (const level of ['hard', 'stop']) {
         assert.deepEqual(f.requests.map(x => x.compact), [true, false], 'must summarize before the next ordinary decision');
         assert.equal(result.cost.own.llm.calls, 2, 'include the compaction request in model cost accounting');
         const [summaryRequest, decision] = f.requests;
+        assert.doesNotMatch(JSON.stringify(summaryRequest.body.messages), /<memory_context>/);
+        assert.equal(decision.body.messages.filter(m => String(m.content).startsWith('<ailis_persona>')).length, 1);
         assert.equal(permissionMessages(summaryRequest.body.messages).length, 1);
         assert.equal(permissionMessages(decision.body.messages).length, 1);
         assert.match(permissionMessages(decision.body.messages)[0].content, /not a global read-only session/);
@@ -195,6 +327,8 @@ for (const compactionFailure of ['http', 'invalid']) {
         assert.equal(compactions[0].payload.mode, 'local_rule_fallback');
         assert.ok(compactions[0].payload.providerFailure?.code);
         const nextInput = JSON.stringify(f.requests[1].body.messages);
+        assert.doesNotMatch(nextInput, /<memory_context>/);
+        assert.equal(f.requests[1].body.messages.filter(m => String(m.content).startsWith('<ailis_persona>')).length, 1);
         assert.equal(permissionMessages(f.requests[1].body.messages).length, 1, 'local fallback must also retain current permissions');
         assert.match(nextInput, /ailis.session_context_checkpoint.v2/);
         assert.ok(nextInput.includes(currentRequest));

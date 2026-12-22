@@ -1,6 +1,8 @@
 import { setMarkdownContent } from './markdown-renderer.js';
 import { createStaticHtmlPreview } from './html-preview.js';
 import { classifyMarkdownHref } from '../shared/markdown.mjs';
+import { InteractiveHtmlPreview } from './interactive-html-preview.js';
+import { InlineVisualization } from './inline-visualization.js';
 export { createStaticHtmlPreview } from './html-preview.js';
 
 const node = (tag, className = '', text) => {
@@ -17,6 +19,7 @@ export const resourceSize = bytes => bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1
 export class TaskResourcePresenter {
     constructor({ api, session, showViewer, notice }) {
         Object.assign(this, { api, session, showViewer, notice }); this.cache = new Map(); this.downloads = new Map();
+        this.visualizations = new Set(); this.visualizationState = new Map();
     }
     async read(run, ref, format = 'preview') {
         if (this.disposed || !ref?.id) throw new Error('资源不可用');
@@ -39,8 +42,10 @@ export class TaskResourcePresenter {
         if (!item?.artifactRef) throw new Error(item?.artifactError || '这个链接还没有可用的任务资源快照');
         return item;
     }
-    markdownOptions(run) {
+    markdownOptions(run, { interactive = true } = {}) {
         return {
+            ...(interactive ? { runHtml: source => this.openInteractive(run, { source, name: 'HTML 页面' }),
+                visualization: reference => this.inlineVisualization(run, reference) } : {}),
             previewWebsite: href => this.openWebsite(href),
             openResource: href => { try { void this.open(run, this.lookup(run, href)); } catch (error) { this.notice(error.message); } },
             readImage: async href => {
@@ -55,8 +60,59 @@ export class TaskResourcePresenter {
         };
     }
     actions(run, item) {
-        return [button('预览', () => this.open(run, item)), button('下载', () => this.download(run, item))];
+        return [button('预览', () => this.open(run, item)), button('下载', () => this.download(run, item)),
+            ...(item.artifactRef?.mime === 'text/html' ? [button('运行交互预览', () => this.openInteractive(run, item))] : [])];
     }
+    async readHtml(run, item) {
+        if (item.artifactRef?.mime !== 'text/html' || item.artifactRef.bytes > 1024 * 1024) throw new Error('交互 HTML 上限为 1 MiB');
+        const data = await this.read(run, item.artifactRef, 'base64');
+        if (data.mime !== 'text/html' || typeof data.base64 !== 'string' || data.base64.length > 1398104) throw new Error('HTML 快照无效或超过 1 MiB');
+        const bytes = Uint8Array.from(atob(data.base64), char => char.charCodeAt(0));
+        if (bytes.length !== data.bytes || bytes.length > 1024 * 1024) throw new Error('HTML 快照字节数不符或超过限制');
+        return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    }
+    inlineVisualization(run, reference) {
+        const item = run.items.find(item => item.visualizationHrefs?.includes(reference.path));
+        const key = `${this.session()}/${run.id}/${item?.artifactRef?.id || reference.path}`;
+        let state = this.visualizationState.get(key);
+        if (!state) {
+            state = {}; this.visualizationState.set(key, state);
+            if (this.visualizationState.size > 100) this.visualizationState.delete(this.visualizationState.keys().next().value);
+        }
+        const view = new InlineVisualization({ reference, state, readSource: () => {
+            if (!item?.artifactRef) throw new Error(item?.artifactError || '没有本任务的交互内容快照');
+            return this.readHtml(run, item);
+        } });
+        this.visualizations.add(view); void view.start(); return view.element;
+    }
+    releaseVisualizations(root) {
+        for (const view of this.visualizations) {
+            if (root.contains(view.element)) { view.dispose(); this.visualizations.delete(view); }
+        }
+    }
+    openInteractive(run, item) {
+        if (this.disposed) return;
+        const preview = new InteractiveHtmlPreview({ readSource: async () => {
+            if (!item.artifactRef) return item.source;
+            // Read complete, host-verified bytes; never execute a truncated text preview.
+            if (item.artifactRef.mime !== 'text/html' || item.artifactRef.bytes > 1024 * 1024) throw new Error('交互 HTML 上限为 1 MiB，请下载完整文件');
+            const data = await this.read(run, item.artifactRef, 'base64');
+            if (data.mime !== 'text/html' || typeof data.base64 !== 'string' || data.base64.length > 1398104) throw new Error('HTML 快照无效或超过 1 MiB');
+            const bytes = Uint8Array.from(atob(data.base64), char => char.charCodeAt(0));
+            if (bytes.length !== data.bytes) throw new Error('HTML 快照字节数不符');
+            return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        },
+            showSource: () => item.artifactRef ? this.open(run, item, { sourceView: true }) : this.showViewer('HTML 源码', node('pre', 'task-output', item.source)),
+            download: () => item.artifactRef ? this.download(run, item) : this.downloadInline(item.source) });
+        this.showViewer(`${item.name} · 交互预览`, preview.element);
+        this.activePreview = preview; void preview.start();
+    }
+    downloadInline(source) {
+        const url = URL.createObjectURL(new Blob([source], { type: 'application/octet-stream' }));
+        const link = node('a'); link.href = url; link.download = 'ailis-preview.html'; document.body.append(link); link.click(); link.remove();
+        this.downloads.set(url, setTimeout(() => { URL.revokeObjectURL(url); this.downloads.delete(url); }, 60000));
+    }
+    closePreview() { this.activePreview?.dispose(); this.activePreview = null; }
     openWebsite(href) {
         if (classifyMarkdownHref(href) !== 'remote') { this.notice('仅支持 HTTP/HTTPS 网页'); return; }
         const content = node('div', 'task-website-preview');
@@ -71,7 +127,7 @@ export class TaskResourcePresenter {
             node('p', 'task-receipt', '只读网页预览会联网，但禁用脚本、登录和表单。若页面空白、内容不完整或网站禁止嵌入，请在浏览器中打开。'), frame);
         this.showViewer('网页预览', content);
     }
-    async open(run, item) {
+    async open(run, item, { sourceView = false } = {}) {
         const content = node('div', 'task-artifact-preview');
         content.append(node('p', 'task-receipt', '正在读取成果快照…')); this.showViewer(item.name, content);
         try {
@@ -79,6 +135,7 @@ export class TaskResourcePresenter {
             if (!content.isConnected || !content.closest('dialog')?.open) return;
             const toolbar = node('div', 'task-artifact-toolbar');
             toolbar.append(node('span', 'task-receipt', `${item.artifactRef.mime} · ${resourceSize(data.bytes)} · 文件快照`), button('下载原文件', () => this.download(run, item)));
+            if (item.artifactRef.mime === 'text/html') toolbar.append(button('运行交互预览', () => this.openInteractive(run, item)));
             const preview = node('div', 'task-artifact-body'); content.replaceChildren(toolbar, preview);
             const render = () => {
                 preview.replaceChildren();
@@ -91,12 +148,12 @@ export class TaskResourcePresenter {
                 else preview.append(node('p', '', '此格式暂不支持内嵌预览，请下载原文件查看。'));
                 if (data.truncated) preview.prepend(node('p', 'task-receipt', '预览仅显示前 1 MiB；下载保留完整原文件。'));
             };
-            if (['text/html', 'text/markdown'].includes(item.artifactRef.mime)) toolbar.prepend(
-                button('预览', render), button('源码', () => {
-                    preview.replaceChildren(node('pre', 'task-output', data.text || ''));
-                    if (data.truncated) preview.prepend(node('p', 'task-receipt', '源码预览仅显示前 1 MiB；下载保留完整原文件。'));
-                }));
-            render();
+            const renderSource = () => {
+                preview.replaceChildren(node('pre', 'task-output', data.text || ''));
+                if (data.truncated) preview.prepend(node('p', 'task-receipt', '源码预览仅显示前 1 MiB；下载保留完整原文件。'));
+            };
+            if (['text/html', 'text/markdown'].includes(item.artifactRef.mime)) toolbar.prepend(button('预览', render), button('源码', renderSource));
+            sourceView ? renderSource() : render();
         } catch (error) { content.replaceChildren(node('p', 'task-error', `预览失败：${error.message}`)); }
     }
     async download(run, item) {
@@ -110,7 +167,11 @@ export class TaskResourcePresenter {
             this.downloads.set(url, setTimeout(() => { URL.revokeObjectURL(url); this.downloads.delete(url); }, 60000));
         } catch (error) { if (!this.disposed) this.notice(`下载失败：${error.message}`); }
     }
-    clear() { this.cache.clear(); }
+    clear() {
+        this.closePreview(); this.cache.clear();
+        for (const view of this.visualizations) view.dispose();
+        this.visualizations.clear(); this.visualizationState.clear();
+    }
     dispose() {
         this.disposed = true; this.clear();
         for (const [url, timer] of this.downloads) { clearTimeout(timer); URL.revokeObjectURL(url); }

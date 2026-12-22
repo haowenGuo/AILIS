@@ -14,7 +14,7 @@ function projectChatRole(message, settings) {
         : (Array.isArray(message.content) ? message.content : []).map(part => part.text || '').join('\n');
     // Recognize runtime envelopes, never classify historical claims by keywords.
     // Background snapshots must not become high-priority instructions on legacy APIs.
-    if (/^\s*<(?:memory_context(?:\s|>)|ailis_semantic_task_memory(?:\s|>))/.test(text)) return 'user';
+    if (/^\s*<(?:memory_context|ailis_persona|ailis_user_summary|ailis_semantic_task_memory)(?:\s|>)/.test(text)) return 'user';
     return 'system';
 }
 

@@ -39,19 +39,41 @@ test('receipt precedes execution; same message ID executes once', async t => {
     assert.equal(host.snapshot('test').runs[0].status, 'completed');
 });
 
-test('explicit model surface survives the host final record and reload without altering text', async t => {
-    const { rootDir, host, gateway, send } = setup(t);
-    await send(); await tick();
-    const surface = { emotion: 'comforting', intensity: .4, taskState: 'speaking' };
-    gateway.finish({ ok: true, status: 'completed', displayText: '我在这里。', speechText: '我在这里。', surface });
-    await tick();
-    const final = host.snapshot('test').runs[0].items.find(item => item.kind === 'assistant');
-    assert.deepEqual(final.surface, surface); assert.equal(final.text, '我在这里。');
+test('self-change progress updates one durable item and survives a host restart', async t => {
+    const { host, gateway, send, rootDir } = setup(t);
+    const receipt = await send(); await tick();
+    for (const status of ['draft', 'validating', 'ready']) gateway.emit('event', { type: 'self_evolution.change', payload: {
+        runId: receipt.runId, sessionId: 'test', change: { id: 'candidate', title: 'Theme', status, canApply: status === 'ready' }
+    } });
+    gateway.emit('event', { type: 'self_evolution.change', payload: { runId: 'another-run', change: { id: 'wrong' } } });
+    assert.equal(host.snapshot('test').runs[0].items.filter(item => item.kind === 'self_change').length, 1);
+    gateway.finish({ ok: true, status: 'completed', displayText: 'Preview ready' }); await tick();
     host.dispose();
     const restored = new AILISTaskInteraction({ rootDir, gateway: new Gateway() });
-    try { assert.deepEqual(restored.snapshot('test').runs[0].items.find(item => item.kind === 'assistant').surface, surface); }
-    finally { restored.dispose(); }
+    try {
+        const item = restored.snapshot('test').runs[0].items.find(item => item.kind === 'self_change');
+        assert.equal(item.change.status, 'ready');
+        assert.equal(item.change.canApply, true);
+    } finally { restored.dispose(); }
 });
+test('final presentation surface survives durable storage without changing the reply', async t => {
+    const { host, gateway, send, rootDir } = setup(t);
+    await send(); await tick();
+    const surface = { emotion: 'comforting', gestureIntent: 'greeting', intensity: 0.4 };
+    gateway.finish({ ok: true, status: 'completed', displayText: '在呢。', speechText: '在呢。', surface });
+    await tick();
+    const final = host.snapshot('test').runs[0].items.find(item => item.kind === 'assistant' && item.status === 'final');
+    assert.deepEqual(final.surface, surface);
+    assert.equal(final.text, '在呢。');
+    host.dispose();
+    const restored = new AILISTaskInteraction({ rootDir, gateway: new Gateway() });
+    try {
+        const restoredFinal = restored.snapshot('test').runs[0].items.find(item => item.id === final.id);
+        assert.deepEqual(restoredFinal.surface, surface);
+        assert.equal(restoredFinal.speechText, '在呢。');
+    } finally { restored.dispose(); }
+});
+
 test('queued input does not claim inclusion until the request boundary', async t => {
     const { host, gateway, send } = setup(t); const first = await send(); await tick();
     const added = await send({ expectedRunId: first.runId, clientMessageId: 'message-0002', text: '只读，不要改文件' });

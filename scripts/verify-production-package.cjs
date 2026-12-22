@@ -9,6 +9,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const Module = require('node:module');
 const { spawnSync } = require('node:child_process');
+const periphery = require('./verify-packaged-periphery.cjs');
 
 function inside(root, file) {
     const relative = path.relative(root, file);
@@ -31,7 +32,9 @@ async function probe(packageDir, evidenceFile) {
     };
     try {
         let verified = 0;
-        for (const row of evidence.inventory.filter(row => row.category === 'product-closure' && !row.file.startsWith('src/') && !row.file.endsWith('.html'))) {
+        const retained = evidence.inventory.filter(row => row.category === 'product-closure');
+        const verifiedPeriphery = await periphery.verify(path.dirname(app), retained);
+        for (const row of retained.filter(row => !periphery.sourceFiles.includes(row.file) && !row.file.startsWith('src/') && !row.file.endsWith('.html'))) {
             const target = path.join(app, row.file);
             assert.equal(crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex'), row.sha256, row.file);
             verified++;
@@ -60,7 +63,7 @@ async function probe(packageDir, evidenceFile) {
             } finally { fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
         }
         await require('./smoke-ailis-packaged-tools.cjs').runProbe(root);
-        console.log(JSON.stringify({ ok: true, verifiedSourceHashes: verified, resolvedPackagedModules: loaded.size,
+        console.log(JSON.stringify({ ok: true, verifiedSourceHashes: verified + periphery.sourceFiles.length, periphery: verifiedPeriphery, resolvedPackagedModules: loaded.size,
             sourceFallback: false, stockfish: engine.path, stockfishExecution: true, pythonImport, realProviderCalls: 0 }));
     } finally { Module._resolveFilename = originalResolve; }
 }

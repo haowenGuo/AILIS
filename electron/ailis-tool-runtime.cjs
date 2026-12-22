@@ -520,6 +520,10 @@ function createAILISToolRuntimeRegistry(runtime) {
     const artifactToolsRuntime = getArtifactToolsRuntime(runtime);
     runtime.artifactToolsRuntime = artifactToolsRuntime;
     registry.register(new AILISRuntimeTool({
+        definition: definitionById.request_user_input,
+        handle: async () => { throw new Error('request_user_input requires an interactive desktop conversation'); }
+    }));
+    registry.register(new AILISRuntimeTool({
         definition: definitionById.update_plan,
         handle: async (args, context) => runtime.updatePlan({
             runId: context.runId || args.runId,

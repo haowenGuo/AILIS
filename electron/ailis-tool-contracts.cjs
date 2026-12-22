@@ -1,4 +1,5 @@
 const CONTRACT_VERSION = 1;
+const { requestUserInputSpec, validateQuestions } = require('./ailis-request-user-input.cjs');
 
 const STANDARD_TOOL_RETURN_SCHEMA = Object.freeze({
     type: 'object',
@@ -333,7 +334,9 @@ const SELF_EVOLUTION_ACTIONS = Object.freeze([
     'list_proposals',
     'get_proposal',
     'mark_proposal',
-    'apply_proposal'
+    'apply_proposal',
+    'get_environment', 'create_change', 'list_changes', 'inspect_change',
+    'read_change_file', 'search_change', 'patch_change', 'validate_change', 'request_apply', 'request_rollback'
 ]);
 
 function defaultReturns() {
@@ -474,6 +477,12 @@ const TOOL_EXPERIENCE = Object.freeze({
         successStyle: 'summarize_result',
         failureStyle: 'plain_explain',
         userFacingVerb: '请求授权'
+    }),
+    request_user_input: makeExperienceMetadata({
+        embodiedAction: 'ask_user',
+        permissionStyle: 'silent_internal',
+        progressStyle: 'quiet',
+        userFacingVerb: '询问你'
     }),
     update_plan: makeExperienceMetadata({
         embodiedAction: 'organize_plan',
@@ -960,6 +969,13 @@ const TOOL_CONTRACTS = Object.freeze({
             const hasWrite = Array.isArray(fileSystem.write) && fileSystem.write.length > 0;
             return hasNetwork || hasRead || hasWrite ? [] : ['request_permissions requires at least one network or file_system permission'];
         }
+    }),
+    request_user_input: Object.freeze({
+        id: 'request_user_input', version: CONTRACT_VERSION,
+        mutates: false, risk: 'low', approval: 'never',
+        experience: TOOL_EXPERIENCE.request_user_input,
+        schema: requestUserInputSpec.parameters,
+        customValidate: validateQuestions
     }),
     update_plan: Object.freeze({
         id: 'update_plan',
@@ -1904,6 +1920,13 @@ const TOOL_CONTRACTS = Object.freeze({
             'proposal_apply_failed'
         ]),
         schema: actionSchema(SELF_EVOLUTION_ACTIONS, {
+            changeId: stringSchema({ description: 'Candidate UUID returned by create_change.' }),
+            title: stringSchema({ maxLength: 100 }),
+            previewPage: stringSchema({ enum: ['chat', 'control', 'pet'] }),
+            path: stringSchema({ description: 'Relative candidate source path, not a path into the installed app.' }),
+            offset: numberSchema({ minimum: 0 }),
+            patch: stringSchema({ description: '*** Begin Patch / Add, Update, Delete File / *** End Patch format; relative candidate paths only.' }),
+            tests: arraySchema(stringSchema(), { maxItems: 12 }),
             id: stringSchema(),
             proposalId: stringSchema(),
             status: stringSchema({
@@ -1931,6 +1954,12 @@ const TOOL_CONTRACTS = Object.freeze({
         }),
         customValidate(args = {}) {
             const action = normalizeAction(args.action || args.operation || args.intent, 'analyze');
+            if (['inspect_change', 'read_change_file', 'search_change', 'patch_change', 'validate_change', 'request_apply'].includes(action)
+                && !/^[a-f0-9-]{36}$/.test(args.changeId || '')) return ['self_evolution requires a candidate changeId'];
+            if (action === 'create_change' && !normalizeString(args.taskText)) return ['create_change requires taskText'];
+            if (action === 'read_change_file' && !normalizeString(args.path)) return ['read_change_file requires path'];
+            if (action === 'search_change' && !normalizeString(args.query)) return ['search_change requires query'];
+            if (action === 'patch_change' && !normalizeString(args.patch)) return ['patch_change requires patch'];
             const hasProposalId = Boolean(normalizeString(args.id || args.proposalId));
             if (['get_proposal', 'apply_proposal'].includes(action) && !hasProposalId) {
                 return [`self_evolution.${action} requires id/proposalId`];

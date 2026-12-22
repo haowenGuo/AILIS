@@ -8,6 +8,7 @@ module.exports = {
     electronDist: async options => options.platformName === 'darwin' ? undefined :
         require('node:path').join(__dirname, 'node_modules/electron/dist'),
     afterPack: async context => {
+        await require('./scripts/bundle-codex-exec.cjs').bundleCodexExec(context);
         await require('./scripts/fix-windows-exe-icon.cjs')(context);
         if (context.electronPlatformName !== 'darwin') return;
         const fs = require('node:fs/promises');
@@ -42,7 +43,6 @@ module.exports = {
     },
     beforePack: async context => {
         assertDesktopBuild(context.packager.projectDir);
-        require('./scripts/r12-inventory.cjs').verifyR12(require('node:path').join(context.packager.projectDir, 'dist'));
         if (context.packager.config.extraMetadata?.ailisBundledAsr) {
             await assertBundledAsr(context.packager.projectDir, context.electronPlatformName, context.arch);
         }

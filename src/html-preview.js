@@ -23,3 +23,17 @@ export function createStaticHtmlPreview(source) {
     iframe.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><style>body{margin:20px;overflow-wrap:anywhere;font:16px/1.6 system-ui,sans-serif}img{max-width:100%}pre{overflow:auto}</style>${template.innerHTML}`;
     return iframe;
 }
+
+// Separate opt-in path: static previews above never acquire script permission.
+export function createInteractiveHtmlPreview(source) {
+    if (typeof source !== 'string' || !source.length || source.length > 1024 * 1024 || new TextEncoder().encode(source).length > 1024 * 1024)
+        throw new Error('交互 HTML 必须非空且不超过 1 MiB');
+    const iframe = node('iframe', 'task-html-preview task-interactive-frame'); iframe.title = 'HTML 交互预览';
+    // No allow-same-origin, forms, popups, downloads, top navigation or desktop bridge.
+    iframe.setAttribute('sandbox', 'allow-scripts'); iframe.referrerPolicy = 'no-referrer';
+    iframe.setAttribute('allow', "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; fullscreen 'none'");
+    const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+    // First parsed content is the policy. Removing this meta later cannot undo an applied CSP.
+    iframe.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}">${source}`;
+    return iframe;
+}
