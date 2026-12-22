@@ -1,5 +1,7 @@
 {
-  "electron/ailis-computer-tool.cjs": "693ebbcd58f2046773a630f2efece101cae3e62e8058c0f008945d81ea9aa06e",
+  "electron/ailis-computer-tool.cjs": "9b60faf8517f213c4307981af33c4ba8ff02c5ba31ee995b9df94912bf39020c",
+  "electron/ailis-filesystem-boundary.cjs": "f270a8afa1a282e5c350b359d54e5a049421ac629e5ec448b0a30c98f6a0cd79",
+  "electron/ailis-gateway.cjs": "79a2b3e23bccc6020385b1299b760ed17c4f2c660740e08c99ccf037226b0996",
   "electron/ailis-outer-regression.cjs": "14ad1526990980a6b3377a2fc548b1642fb822a0990362be0537a7db40bf562b",
   "electron/ailis-self-update-manager.cjs": "b71509d41df26d31a20e73b695515a9468cf5bbce7aa277bf5fc0770baed27a7",
   "electron/ailis-spoken-reply.cjs": "c8661865c4b9c73c73a7adc8e07230507e5da96f6bf5cee101e5ae72b9a46bbd",
@@ -13,6 +15,7 @@
   "electron/quick-controls-window.cjs": "b389fa428c4802284ca20f22d7f0d50a0d747dd9a41d79aa18e4d65b1542736c",
   "electron/store.cjs": "a7bc506f03e935316adcebf95f52d0919da82342d1c0a01670fea17850331b29",
   "electron/wake-word-host.cjs": "998d10cebb91247d6b5f37f6c01c22f133922b84b5899e7831202c4be5ae6b3a",
+  "evals/terminal-bench-4.0/tool-regression-10.json": null,
   "package.json": "345c33e33ec42f18f586886923aaaa248dc4e9e5b9588cab2cec358a4f7b1350",
   "scripts/build-native-outer.cjs": null,
   "scripts/build-native-release.mjs": "86a50195a47c240f0fc63095721d38789f0eec9b692c64550e20218f058a05ca",

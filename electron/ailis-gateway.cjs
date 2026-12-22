@@ -5431,7 +5431,7 @@ class AILISGateway extends EventEmitter {
 
     getProtectedPathRoot(targetPath) {
         const target = path.resolve(targetPath);
-        return this.platformAdapter.protectedRoots().find((root) => this.platformAdapter.isPathInside(root, target)) || '';
+        return protectedRootForPath(target, this.platformAdapter);
     }
 
     assertFullControlPathAllowed(targetPath, context = {}, fieldName = 'path') {
@@ -5440,7 +5440,7 @@ class AILISGateway extends EventEmitter {
         }
         const protectedRoot = this.getProtectedPathRoot(targetPath);
         if (protectedRoot) {
-            throwBlocked(`${fieldName} targets protected C drive system files`, {
+            throwBlocked(`${fieldName} targets protected ${process.platform === 'win32' ? 'C drive ' : ''}system files`, {
                 fieldName,
                 target: path.resolve(targetPath),
                 protectedRoot,
@@ -5496,7 +5496,7 @@ class AILISGateway extends EventEmitter {
         if (isFullControlContext(context)) {
             const protectedRoot = protectedRootForPath(target, this.platformAdapter);
             if (protectedRoot) {
-                throwBlocked('patchPath targets protected C drive system files', {
+                throwBlocked('patchPath targets protected system files', {
                     fieldName: 'patchPath', target, protectedRoot
                 });
             }

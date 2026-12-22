@@ -72,7 +72,7 @@ test('real pinned Codex exec-server contracts', { timeout: 120000 }, async t => 
             const values = await Promise.all(['order', 'utf8', 'cwd'].map(mode => runtime.execCommand({ cmd: command(mode) }, options)));
             assert.equal(values[0].output.replaceAll('\r', ''), 'A_STDOUT\nB_STDERR\nC_STDOUT\n');
             assert.equal(values[1].output, '\u4e2d');
-            const normalize = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
+            const normalize = value => process.platform === 'win32' ? fs.realpathSync.native(value.trim()).toLowerCase() : fs.realpathSync.native(value.trim());
             assert.equal(normalize(values[2].output), normalize(root));
         });
         await t.test('write_stdin returns new output, not the previous snapshot', async () => {

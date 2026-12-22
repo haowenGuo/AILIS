@@ -12,7 +12,18 @@ function isFullControlContext(context = {}) {
 
 function protectedRootForPath(target, platform) {
     const roots = platform.protectedRoots();
-    const find = candidate => roots.find(root => platform.isPathInside(root, candidate));
+    const find = candidate => roots.find(root => {
+        // Protect the root itself, not every POSIX workspace beneath it.
+        if (root === '/') return candidate === '/';
+        if (root === '/private' && process.platform === 'darwin') {
+            // macOS resolves /var/folders/.../T to /private/var/folders/.../T.
+            // Exempt only children of this process's OS temp directory.
+            const tmp = fs.realpathSync.native(require('node:os').tmpdir());
+            if ((/^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/.test(tmp) || tmp === '/private/tmp') &&
+                candidate !== tmp && platform.isPathInside(tmp, candidate)) return false;
+        }
+        return platform.isPathInside(root, candidate);
+    });
     return find(path.resolve(target)) || find(realPathWithMissingTail(target)) || '';
 }
 

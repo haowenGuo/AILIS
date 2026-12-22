@@ -245,3 +245,19 @@ test('AILIS Gateway exposes the active platform adapter to tools and status', as
         await gateway.stop().catch(() => {});
     }
 });
+
+test('full control protects POSIX roots and aliases without blocking normal workspaces', async t => {
+    if (process.platform === 'win32') return t.skip('POSIX directory layout');
+    const platform = createAILISPlatformAdapter({ platform: process.platform });
+    const { protectedRootForPath } = require('../electron/ailis-filesystem-boundary.cjs');
+    const check = target => protectedRootForPath(target, platform);
+    assert.equal(check('/'), '/');
+    assert.equal(check('/etc/hosts'), '/etc');
+    assert.equal(check('/usr/bin/env'), '/usr');
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'ailis-posix-boundary-'));
+    t.after(() => fs.rm(workspace, { recursive: true, force: true }));
+    assert.equal(check(workspace), '');
+    assert.equal(check(path.join(workspace, 'new.txt')), '');
+    await fs.symlink('/etc', path.join(workspace, 'alias'));
+    assert.ok(check(path.join(workspace, 'alias', 'new.txt')));
+});

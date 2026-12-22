@@ -10,3 +10,5 @@ release/win-unpacked/resources/app.asar filter=lfs diff=lfs merge=lfs -text
 *.sh text eol=lf
 # Model manifests and curves are verified byte-for-byte on all native runners.
 Resources/AilisR12/** -text
+# Codex reference fixtures are pinned by byte hash, including their CRLF endings.
+third_party/codex-exec/0.159.0/**/*.rs text eol=crlf

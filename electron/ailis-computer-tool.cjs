@@ -260,12 +260,11 @@ function guardPath(targetPath, action, context = {}, runtime = {}) {
     const fullControl = isFullControlContext(context);
     const insideCommon = commonRoots.some((root) => isPathInside(root, targetPath, platformAdapter));
     const explicitOutside = context.allowOutsideWorkspace === true || context.allowComputerWideAccess === true;
-    const protectedHit = protectedRoots(runtime).find(root => isPathInside(root, targetPath, platformAdapter)) ||
-        (fullControl && !insideCommon && !explicitOutside ? protectedRootForPath(targetPath, platformAdapter) : '');
+    const protectedHit = fullControl ? protectedRootForPath(targetPath, platformAdapter) : '';
     if (protectedHit && fullControl) {
         return createErrorResult(
             'blocked',
-            '完全控制模式仍然拒绝访问 C 盘系统保护路径。',
+            '完全控制模式仍然拒绝访问系统保护路径。',
             {
                 path: targetPath,
                 protectedRoot: protectedHit,
