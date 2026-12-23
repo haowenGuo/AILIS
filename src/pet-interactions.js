@@ -33,7 +33,9 @@ export function installPetInteractions(root, actor, hitTest, host = window) {
         // release falls just outside the interval. Dragging still wins.
         const double = pending && distance(e, pending) <= 10 && pending.type === e.pointerType;
         clearTap();
-        press = { id: e.pointerId, ...position(e), moved: false, double };
+        // Don't turn a press during a reaction into a queued tap if the
+        // reaction ends before release. Drag and double-click still work.
+        press = { id: e.pointerId, ...position(e), moved: false, double, canTap: actor.available() };
         actor.pressed = true;
         desktop?.beginDragPetWindow?.();
         root.setPointerCapture?.(e.pointerId);
@@ -53,7 +55,7 @@ export function installPetInteractions(root, actor, hitTest, host = window) {
             return;
         }
         // Resolve before waiting: the hand or head can move during the delay.
-        const hit = actor.available() ? hitTest(e.clientX, e.clientY) : null;
+        const hit = start.canTap && actor.available() ? hitTest(e.clientX, e.clientY) : null;
         // A brief eye reaction can precede single-click confirmation. It
         // takes no motion slot and is dropped on double-click or cancellation.
         if (hit) actor.contact?.(hit.part, hit.side);

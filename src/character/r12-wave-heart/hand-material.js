@@ -372,13 +372,17 @@ export async function attachWaveHeart(avatar,url){
         }
         if(part && d.opacities[i]>.99 &&
             !this.isGeneratingMask() && !this.getClippingContextBufferForDraw()){
+            // Arms can finish independently after an interruption. Once a
+            // side has no score, leave both its forearm and palm to Cubism.
+            const side=part==='skip'?d.ids[i].at(-1):part;
+            const source=painted[side] ?? arm;
+            if(!source.directed)return original.call(this,m,i);
             if(part==='skip'){
-                if(d.opacities[ids['TouchHeart'+d.ids[i].at(-1)]]>.99){
+                if(d.opacities[ids['TouchHeart'+side]]>.99){
                     hands.set(i,null);
                     return;
                 }
             }else{
-                const source=painted[part] ?? arm;
                 const data=motion(source,d,ids,part==='L');
                 const base=part==='L'?ids.ApproachFingers:ids.RaisedHandR;
                 const texture=(data.entry || source.directed.illustrated?.nativePalms) && this.getBindedTextures?.().getValue(m.getDrawableTextureIndex(base));

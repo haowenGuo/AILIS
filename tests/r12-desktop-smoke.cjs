@@ -10,8 +10,9 @@ app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 const waveCheck=process.env.AILIS_R12_WAVE_HEART==='1';
 const contactCheck=process.env.AILIS_R12_FOOT_CONTACT==='1';
 const speechCheck=process.env.AILIS_R12_SPEECH_SYNC==='1';
+const shuffleCheck=process.env.AILIS_R12_TAP_SHUFFLE==='1';
 const maidCheck=process.env.AILIS_R12_MAID_CHECK==='1'||contactCheck;
-if (process.env.AILIS_R12_PET_REACTIONS==='1'||waveCheck||maidCheck||speechCheck) {
+if (process.env.AILIS_R12_PET_REACTIONS==='1'||waveCheck||maidCheck||speechCheck||shuffleCheck) {
     for (const option of ['disable-renderer-backgrounding','disable-backgrounding-occluded-windows','disable-background-timer-throttling'])
         app.commandLine.appendSwitch(option);
 }
@@ -196,8 +197,7 @@ async function checkPetReactions(win, js) {
         await js('avatar.petPerformance.cancel()');
         await pause(680);
     }
-    // Two distinct clicks, not a double-click: interrupt the brushing gesture
-    // with the pointing gesture. Target the moving crown.
+    // A second click on the moving crown must not interrupt the brush.
     await waitForRelease();
     await js("avatar.petPerformance.unplayed.delete('hair')");
     const clickCrown=async()=>{
@@ -209,13 +209,23 @@ async function checkPetReactions(win, js) {
         })()`);
         click(x,y);
     };
-    for (const [target,at] of [['D1',.92],['E1',1.48]]) {
-        await clickCrown();
+    const waitCrown = async (target,at) => {
         const deadline=performance.now()+7000;
         const ready=()=>js(`avatar.performanceRig.accent==='${target}'&&avatar.performanceRig.t>=${at}`);
         while(performance.now()<deadline&&!await ready())await pause(30);
-        assert.ok(await ready(), 'missed second-tap transition: '+target);
-    }
+        assert.ok(await ready(), 'missed crown reaction: '+target);
+    };
+    await clickCrown();
+    await waitCrown('D1',.92);
+    await clickCrown();
+    await pause(410);
+    assert.equal(await js('avatar.performanceRig.accent'),'D1');
+    const end=performance.now()+7000;
+    while(performance.now()<end && await active())await pause(35);
+    assert.equal(await active(),undefined);
+    await waitForRelease();
+    await clickCrown();
+    await waitCrown('E1',1.48);
     await checkCrown('E1');
     assert.ok(await js('!avatar.performanceRig.cheekExit && !avatar.performanceRig.pose.ParamTouchFistL && !avatar.performanceRig.pose.ParamTouchFistR'));
     await js('avatar.petPerformance.cancel()');
@@ -258,7 +268,7 @@ app.whenReady().then(async()=>{
         return new Response(fs.readFileSync(file),{headers:{'Content-Type':file.endsWith('.png')?'image/png':file.endsWith('.json')?'application/json':'application/octet-stream'}});
     });
     const petCheck = process.env.AILIS_R12_PET_REACTIONS === '1';
-    const offscreen=petCheck || waveCheck || maidCheck || speechCheck;
+    const offscreen=petCheck || waveCheck || maidCheck || speechCheck || shuffleCheck;
     const win=new BrowserWindow({show:false,width:petCheck?280:520,height:petCheck?380:780,webPreferences:{offscreen,preload:path.join(payload,'electron/preload.cjs'),backgroundThrottling:false}});
     if (offscreen) win.webContents.on('paint', () => {});
     win.webContents.on('console-message',(_event,...args)=>{let msg=args[0]?.message??args[1];if(msg&&/error|failed|Uncaught/i.test(msg))errors.push(String(msg).slice(0,500));});
@@ -303,8 +313,34 @@ app.whenReady().then(async()=>{
         assert.ok(Math.abs(offset)<=15 && error(0)<error(-70));
         win.destroy();app.exit(0);return;
     }
-    if (process.env.AILIS_R12_TAP_SHUFFLE === '1') {
+    if (shuffleCheck) {
         const {tapCycles} = await import('../src/character/r12-pet-performance.js');
+        const dress=await js(`(async()=>{
+            const actor=avatar.petPerformance, rig=avatar.performanceRig;
+            if(!actor.tap('dress')) throw Error('Dress tap rejected');
+            const story=actor.active, end=performance.now()+12000;
+            let taps=0, lastTime=0;
+            while(actor.active && performance.now()<end) {
+                if(actor.active!==story || actor.tap('dress') || actor.tap('hair'))
+                    throw Error('Dress interrupted');
+                if (rig.owner==='touch') {
+                    if(rig.t<lastTime) throw Error('Dress timeline restarted');
+                    lastTime=rig.t;
+                }
+                taps+=2;
+                await new Promise(done=>setTimeout(done,100));
+            }
+            await new Promise(done=>setTimeout(done,400));
+            if(actor.active) throw Error('Still active: '+JSON.stringify([rig.owner,rig.t,story.score?.seconds,taps,avatar.debug.frames]));
+            if(!actor.tap('dress')) throw Error('New dress tap rejected: '+rig.owner);
+            if(actor.active.beats===story.beats) throw Error('Repeated dress story');
+            actor.cancel();
+            actor.unplayed.clear();
+            actor.lastTap.clear();
+            return {taps,lastTime,duration:story.score.seconds};
+        })()`);
+        console.log('R12_DRESS_TOUCH',JSON.stringify(dress));
+        assert.ok(dress.taps>2 && dress.lastTime>dress.duration-.35);
         for (const [zone, stories] of Object.entries(tapCycles)) {
             const expected = stories.map(([beat]) => beat.accent ?? beat.motion);
             const rounds = await js(`(()=>{
@@ -312,7 +348,8 @@ app.whenReady().then(async()=>{
                 return Array.from({length:3}, (_, round) => Array.from({length:${stories.length}}, (_, i) => {
                     if (!actor.tap('${zone}', i % 2 ? 'L' : 'R')) throw Error('Missed tap: ${zone}');
                     const [beat] = actor.active.beats;
-                    if (round !== 1) actor.cancel();
+                    if (actor.tap('${zone}') || actor.tap('dress')) throw Error('Interrupted touch: ${zone}');
+                    actor.cancel();
                     return beat.accent ?? beat.motion;
                 }));
             })()`);
@@ -649,13 +686,14 @@ app.whenReady().then(async()=>{
     assert.equal(await cue('none',.95),'Idle');
     // Mid-action interruption: a real speech envelope owns the mouth, and
     // switching to an old 25-channel clip must release every added deformer.
+    await js("window.addEventListener('error', e=>window.lastDrawError=e.error?.stack, {once:true})");
     const waitDraw=async condition=>{
-      if(petCheck){
+      if(offscreen){
         // Offscreen window is already painting. Wait on its real frame
         // loop; taking screenshots can block IPC during a short gesture.
         const result=await js(`(async()=>{
           const a=window.avatar,r=a.performanceRig;
-          const start=performance.now(), trace=[];
+          const start=performance.now(), startClock=r.clock, startFrame=a.debug.frames, trace=[];
           let peak=0;
           while(performance.now()-start<9000){
             const val=r.pose.ParamYawnReach||0;
@@ -664,9 +702,13 @@ app.whenReady().then(async()=>{
             if(${condition})return {seen:true,peak,trace};
             await new Promise(resolve=>setTimeout(resolve,16));
           }
-          return {seen:false,peak,trace}
+          return {seen:false,peak,trace,t:r.t,clock:r.clock-startClock,frames:a.debug.frames-startFrame,exit:!!r.cheekExit,gesture:!!r.gesture,body:['YawnReach','FormalBow','GatherHands','ArmFrontL','ArmFrontR'].map(k=>{
+            const id='Param'+k,curve=r.petCurves?.find(c=>c.Id===id);
+            return [k,r.pose[id],curve?.samples[Math.floor(r.t*60)]];
+          })}
         })()`);
         console.log('Observed',condition,JSON.stringify(result));
+        if(!result.seen)console.log('Render errors',await js('window.lastDrawError'));
         assert.ok(result.seen,condition);
         return;
       }

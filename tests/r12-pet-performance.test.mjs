@@ -6,7 +6,6 @@ import { touchRelease, petCurves } from '../src/character/r12-pet-poses.js';
 import { bendPaws, touchScores } from '../src/character/r12-touch-poses.js';
 import { installPetInteractions } from '../src/pet-interactions.js';
 import { encores } from '../src/character/r12-touch-encores.js';
-import { boards } from '../src/character/r12-touch-boards.js';
 import { cheekExit } from '../src/character/r12-cheek-arcs.js';
 
 const asset = file => JSON.parse(readFileSync(new URL('../Resources/AilisR12/' + file, import.meta.url)));
@@ -47,6 +46,16 @@ test('all 104 sequences finish inside real R12 tracks and release the expression
     assert.equal(petAccent('nuzzle', .64, 'ParamEyeLOpen', 1), 0);
 });
 
+function finishTouch(actor) {
+    const story = actor.active;
+    assert.equal(story.owner, 'touch');
+    for (const beat of story.beats) {
+        actor.avatar.performanceRig.t = beat.until;
+        actor.update();
+    }
+    assert.equal(actor.active, null);
+}
+
 test('interleaved zones exhaust independent bags without repeats across refills', () => {
     const { actor, avatar } = fixture();
     assert.equal(actor.tap('background'), false);
@@ -76,12 +85,13 @@ test('interleaved zones exhaust independent bags without repeats across refills'
             bag.add(picked);
             if (step % count === count - 1) assert.deepEqual(bag, new Set(choices));
             assert.equal(actor.active.side, side);
+            finishTouch(actor);
         }
     }
     assert.deepEqual(Object.entries(tapCycles), original);
 });
 
-test('random draws select different stories, even during a reply, and failed starts consume nothing', () => {
+test('random draws select different stories and failed starts consume nothing', () => {
     const { actor, rig } = fixture();
     const draws = [0, .999, 0, .999];
     actor.tapRandom = () => draws.shift();
@@ -94,6 +104,7 @@ test('random draws select different stories, even during a reply, and failed sta
     for (const key of ['H1','D1','G1']) {
         assert.ok(actor.tap('hair'));
         assert.equal(actor.active.beats[0].accent, key);
+        finishTouch(actor);
     }
 });
 
@@ -106,54 +117,62 @@ test('a finished reaction cannot repeat on refill even after touching another zo
     }
     actor.tapRandom = () => 0;
     assert.ok(actor.tap('hand'));
+    finishTouch(actor);
     assert.ok(actor.tap('hair'));
     assert.equal(actor.active.beats, tapCycles.hair[1]);
 });
 
-test('crown taps keep the intended expressions after wrapping, including mid-gesture taps', () => {
+test('crown taps keep the intended expressions after wrapping', () => {
     const { actor, avatar } = fixture();
     for (let i = 0; i < 11; i++) {
         assert.ok(actor.tap('hair', 'L'));
         const key = actor.active.beats[0].accent;
         assert.equal(avatar.face, {D1:'shy',E1:'happy',F1:'victory',G1:'comforting',H1:'love'}[key]);
+        finishTouch(actor);
     }
 });
 
-test('touches cover all reactions with or without intermediate releases', () => {
+test('same-zone and cross-zone taps never cut a story or consume another draw', () => {
     for (const [zone, choices] of Object.entries(tapCycles)) {
-        for (const interrupt of [false,true]) {
-            const {actor} = fixture();
-            const seen = new Set();
-            for (const i of choices.keys()) {
-                const side = i % 2 ? 'R' : 'L';
-                assert.ok(actor.tap(zone, side));
-                assert.equal(actor.active.side, side);
-                seen.add(actor.active.beats);
-                if (!interrupt) actor.cancel();
+        const {actor, rig} = fixture();
+        const seen = new Set();
+        let draws = 0;
+        actor.tapRandom = () => { draws++; return .5; };
+        for (const i of choices.keys()) {
+            const side = i % 2 ? 'R' : 'L';
+            assert.ok(actor.tap(zone, side));
+            const story = actor.active;
+            seen.add(story.beats);
+            rig.t = story.beats[0].until * .6;
+            for (const other of Object.keys(tapCycles)) {
+                actor.contact(other, 'L');
+                assert.equal(actor.tap(other, 'R'), false);
+                actor.update();
+                assert.equal(actor.active, story);
+                assert.equal(rig.contact, undefined);
+                assert.equal(rig.t, story.beats[0].until * .6);
             }
-            assert.deepEqual(seen, new Set(choices));
+            assert.equal(draws, i + 1);
+            finishTouch(actor);
         }
+        assert.deepEqual(seen, new Set(choices));
     }
 });
 
-test('repeated touches prefer replies without dropping or replaying other gestures', () => {
-    const { actor, avatar } = fixture();
-    for (const [zone, rows] of Object.entries(encores)) {
-        assert.equal(rows.length, 6);
-        const seen = new Set();
-        const replies = new Set([...boards.filter(b => b.zone === zone), ...rows].filter(b => b.reply).map(b => b.key));
-        for (let i = 0; i < tapCycles[zone].length; i++) {
-            assert.ok(actor.tap(zone, 'L'));
-            if (i > 0 && tapCycles[zone].some(story => !seen.has(story) && replies.has(story[0].accent)))
-                assert.ok(replies.has(actor.active.beats[0].accent));
-            seen.add(actor.active.beats);
-        }
-        assert.deepEqual(seen, new Set(tapCycles[zone]));
-        assert.ok(actor.tap(zone));
-        assert.notEqual(actor.active.beats, [...seen].at(-1));
-        actor.cancel();
-    }
+test('studio touch unlocks on the rig returning to idle, not a fixed timer', () => {
+    const { actor, avatar, rig } = fixture();
+    rig.maid = {story: () => ({seconds: 5})};
+    assert.ok(actor.tap('dress'));
+    rig.t = 4.99;
+    actor.update();
+    assert.equal(actor.tap('dress'), false);
+    assert.equal(actor.tap('hair'), false);
+    rig.play('Idle');
+    actor.update();
+    assert.ok(actor.tap('hair'));
     avatar.isSpeaking = true;
+    actor.update();
+    assert.equal(actor.active, null);
     actor.contact('hair', 'R');
     assert.equal(avatar.performanceRig.contact, undefined);
 });
@@ -349,6 +368,37 @@ test('speech, pending reply and input states own the actor; stale releases never
     actor.update();
     assert.equal(avatar.face, 'focused');
     assert.equal(rig.name, 'Present');
+});
+
+test('press or release during a reaction never queues a tap, but drag and double-click still work', () => {
+    const { actor } = fixture();
+    const root = new EventTarget(), host = new EventTarget(), calls = [];
+    let timer;
+    host.setTimeout = fn => (timer = fn);
+    host.clearTimeout = () => { timer = null; };
+    host.ailisDesktop = { showChatWindow: () => calls.push('chat'), dragPetWindow: () => calls.push('drag') };
+    const dispose = installPetInteractions(root, actor, () => ({part:'dress', side:'L'}), host);
+    const send = (type, x=0) => root.dispatchEvent(Object.assign(new Event(type), {
+        button:0, pointerId:1, pointerType:'mouse', screenX:x, screenY:0, clientX:x, clientY:0
+    }));
+    const click = () => { send('pointerdown'); send('pointerup'); };
+    for (const releaseAfter of [true, false]) {
+        assert.ok(actor.tap('dress'));
+        send('pointerdown');
+        if (releaseAfter) finishTouch(actor);
+        send('pointerup');
+        if (!releaseAfter) finishTouch(actor);
+        timer();
+        assert.equal(actor.active, null);
+    }
+    click(); timer();
+    const original = actor.active;
+    assert.equal(original.name, 'dress');
+    click(); click();
+    send('pointerdown'); send('pointermove', 12); send('pointerup', 12);
+    assert.deepEqual(calls, ['chat', 'drag']);
+    assert.equal(actor.active, original);
+    dispose();
 });
 
 test('single, double, second-down drag, right click, cancel and disposal are exclusive', () => {

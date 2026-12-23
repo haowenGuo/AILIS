@@ -76,11 +76,6 @@ export const tapCycles = {
         'frillShake','curtsy','showSkirt'])
 };
 
-const replyTaps = new Set(Object.entries(tapCycles).flatMap(([zone, stories]) =>
-    stories.filter(([beat]) =>
-        boards.some(b => b.zone === zone && b.reply && b.key === beat.accent) ||
-        encores[zone]?.some(b => b.reply && b.key === beat.accent))));
-
 function pulse(t, center, radius) {
     const x = Math.abs(t - center) / radius;
     return x < 1 ? .5 + .5 * Math.cos(Math.PI * x) : 0;
@@ -122,6 +117,11 @@ export class R12PetPerformance {
         this.tapRandom = Math.random;
     }
     available() {
+        // A touch owns the whole story, including the return pose. Speech and
+        // activity can still take over through canPerform() in update().
+        return this.active?.owner !== 'touch' && this.canPerform();
+    }
+    canPerform() {
         const a = this.avatar;
         return a.isModelLoaded && !this.isBusy() && !a.isSpeaking && !a.replyActive && !a.spokenBeatActive &&
             !a.facePending && a.currentSurfaceState?.taskState === 'idle' &&
@@ -150,15 +150,11 @@ export class R12PetPerformance {
     }
     tap(name, side = 'R') {
         if (!Object.hasOwn(tapCycles, name) || !this.available()) return false;
-        // Lazy shuffle bag: draw without replacement so a reply can take
-        // priority mid-gesture without skipping the other stories.
+        // Draw without replacement only after the previous reaction has ended.
         const remaining = this.unplayed.get(name) ?? tapCycles[name];
         const previous = this.lastTap.get(name);
         const eligible = remaining.length > 1 ? remaining.filter(story => story !== previous) : remaining;
-        const continuing = this.active?.owner === 'touch' && this.active.name === name;
-        const replies = continuing ? eligible.filter(story => replyTaps.has(story)) : [];
-        const pool = replies.length ? replies : eligible;
-        const selected = pool[Math.floor(this.tapRandom() * pool.length)];
+        const selected = eligible[Math.floor(this.tapRandom() * eligible.length)];
         if (!this.start(name, selected, 'touch', side)) return false;
         this.lastTap.set(name, selected);
         if (remaining.length > 1) this.unplayed.set(name, remaining.filter(story => story !== selected));
@@ -191,11 +187,11 @@ export class R12PetPerformance {
         return true;
     }
     update() {
-        if (this.avatar.performanceRig.contact && !this.available()) this.endContact();
+        if (this.avatar.performanceRig.contact && !this.canPerform()) this.endContact();
         const story = this.active;
         if (!story) return;
         const rig = this.avatar.performanceRig;
-        if (!this.available() || rig.owner !== story.owner) return this.cancel();
+        if (!this.canPerform() || rig.owner !== story.owner) return this.cancel();
         // A studio story is a single timeline, including its own face and return.
         if (story.score) return;
         if (rig.t >= story.beats[story.index].until) {

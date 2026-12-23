@@ -70,9 +70,8 @@ module.exports=async({win,js,review,pause})=>{
     await shot('touch');
     assert.deepEqual(await query(`
         const last=r.directed;
-        if(!p.tap('hair','R'))return false;
-        return [r.owner,r.directed!==last,r.outgoing?.directed===last];
-    `),['touch',true,true]);
+        return [r.owner,p.tap('hair','R'),p.tap('dress'),r.directed===last];
+    `),['touch',false,false,true]);
     await settled();
     assert.deepEqual(await query(`
         a.startAudioDrivenSpeech();a.setLipSyncValue(.54);
@@ -132,7 +131,13 @@ module.exports=async({win,js,review,pause})=>{
         await query('p.cancel();');
         await settled();
         if(name==='shoes'){
-            await query("p.unplayed.delete('hair');p.tap('hair','L');r.t=r.directed.seconds*.38;");
+            // Expose the painted hand using an interruptible ambient preview.
+            // The same pose owned by a touch must not accept another click.
+            assert.ok(await query(`
+                if (!p.start('preview',p.lastTap.get('hair'),'ambient','L')) return false;
+                r.t=r.directed.seconds*.38;
+                return true;
+            `));
             await settled();
         }
     }
