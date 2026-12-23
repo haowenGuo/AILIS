@@ -244,6 +244,37 @@ function supportCheek(){
 
 function authoredRoute(id,right){
     if(id===109 && right)return supportCheek();
+    if(id===193){
+        // Lead from the lower sleeve. Rest the open hand on the waist
+        // rather than hauling a closed fist straight up under the shoulder.
+        const hip=[-131,164,93,'rest',0,14,18,23,39,0,.06];
+        const low=pose(A.waist,-156,214,150,'rest');
+        const lag=right?.029:0;
+        return [[.14,low],[.27+lag,shift(hip,-21,36,28)],[.4+lag,hip],
+            [.54,shift(hip,7,3,-6)],[.68,shift(hip,1,0)],[.803,shift(hip,-18,34,29)],[.88,low]];
+    }
+    if(id===194 || id===195){
+        // Lock to the moving nose as the index straightens.
+        const low=pose(A.waist,-119,209,128),up=pose(A.collar,-90,68,29,'point');
+        const near=pose(A.jaw,-57,18,12,'point'),nose=pose(A.jaw,-23,-2,14,'point');
+        return [[.136,low],[.21,A.pass],[.289,up],[.382,near],[.484,nose],
+            [.577,shift(nose,0,1)],[.693,near],[.763,up],[.826,A.pass],[.88,low]];
+    }
+    if(id===224){
+        const low=pose(A.waist,-120,213,137);
+        const hook=pose(A.arc,-131,32,-4,'pinky');
+        return [[.14,low],[.216,A.pass],[.32,pose(A.half,-116,92,23,'fist')],
+            [.46,hook],[.558,shift(hook,13,7,18)],[.674,shift(hook,-2,-3,1)],
+            [.757,pose(A.half,-119,89,23,'fist')],[.817,A.pass],[.885,low]];
+    }
+    if(id===231 || id===232 || id===321){
+        const low=pose(A.waist,-146,216,145);
+        const arc=[-229,190,225,'rest',0,15,23,-38,37,.02,.09];
+        const open=[-257,97,290,'wave',0,24,25,-62,28,.04,.1];
+        const give=id===321?shift(open,16,-20,8):shift(open,-9,16,-7);
+        return [[.135,low],[.24,arc],[.415,give],[.56,shift(give,-8,-10,4)],
+            [.69,shift(give,3,-2)],[.807,arc],[.881,low]];
+    }
     const start=[[.138,pose(A.waist,-93,213,129)],[.21,A.pass],[.268,A.half]];
     const end=[[.765,A.arc],[.821,A.pass],[.88,pose(A.waist,-121,217,125)]];
     if(id===6)return [...start,[.333,knot],[.408,shift(knot,1,3)],[.494,A.half],

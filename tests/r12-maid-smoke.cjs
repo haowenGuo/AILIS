@@ -30,24 +30,37 @@ module.exports=async({win,js,review,pause})=>{
     const probe=await query(`
         const rig=new r.constructor(r.clips);
         rig.joined=true;rig.maid=r.maid;
-        let ticks=0,exits=0,bad=null;
+        let ticks=0,exits=0,continuous=0,cuts=0,bad=null;
         const set=(key,v)=>{if(!Number.isFinite(v))bad=key};
-        const step=()=>{rig.step(rig.last+1000/30,set,false);ticks++;};
+        const step=(dt=1/30)=>{rig.step(rig.last+dt*1000,set,false);ticks++;};
         for(const id of ${JSON.stringify(ids)}){
             const take=rig.maid.take(id);
+            const overlap=!!(rig.gesture && take.armMode);
             if(id==='clip-Idle')rig.play('Idle');
             else rig.play('Listen','cue',null,null,take);
             if(rig.outgoing)exits++;
-            for(let i=0;i<17;i++)step();
+            if(overlap){
+                if(rig.cheekExit || !rig.gesture)return {id,blockedBridge:true};
+                continuous++;
+            }
+            // Only a mechanical release can delay entry. Check it separately
+            // from the body clock instead of seeking past the gesture clock.
+            const limit=rig.gesture?.releasing ? 90 : rig.outgoing ? 25 : 17;
+            for(let i=0;i<limit && rig.cheekExit;i++)step();
             if(rig.cheekExit||bad)return {id,bad,locked:!!rig.cheekExit};
-            rig.t=take.seconds*.412;
+            if(take.armMode && !rig.gesture)return {id,missedLayer:true};
+            for(let i=0;i<17;i++)step();
+            const target=take.seconds*.412;
+            for(let i=0;i<220 && rig.t<target-.001;i++)step(Math.min(.1,target-rig.t));
+            if(rig.t<target-.001)return {id,stalled:rig.t};
             step();
             if(bad)return {id,bad};
+            cuts++;
         }
-        return {ticks,exits};
+        return {ticks,exits,continuous,cuts};
     `);
-    assert.equal(probe.ticks,420*18,JSON.stringify(probe));
-    assert(probe.exits>0);
+    assert.equal(probe.cuts,420,JSON.stringify(probe));
+    assert(probe.ticks>=420*18 && probe.exits>0 && probe.continuous>0);
     console.log('R12_MAID_CUTS_PASS',JSON.stringify(probe));
     assert.deepEqual(await query(`
         if(!p.tap('hair','L'))return p.available();

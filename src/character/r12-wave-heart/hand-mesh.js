@@ -57,11 +57,16 @@ const resolveR=[[0,-76,10,3,3],[.086,-89,25,2,2],[.14,-90,40,14,1.5],
 const approach=['rest','gather','curl','wave'], closeL=['rest','gather','heart'],closeR=['heart','gather','curl','wave'];
 // The head and torso can rotate independently. Resolve contact in the
 // deformed model, not in screen pixels or in an undeformed pose.
-export function illustratedWrist({points,shapes,softReach},t,elbow,pinW,sign,bx,by,nose,phase=t){
-    const [a,b,turn,lock]=track(points,t);
+export function sampleWrist({points,shapes},t){
     let i=0;
     while(i<points.length-2 && t>points[i+1][0])i++;
     const from=shapes[i],to=shapes[i+1],u=ramp(t,points[i][0],points[i+1][0]);
+    return {point:track(points,t),from,to,u};
+}
+
+export function illustratedWrist(path,t,elbow,pinW,sign,bx,by,nose,phase=t,sample=sampleWrist(path,t)){
+    const {softReach}=path;
+    const {point:[a,b,turn,lock],from,to,u}=sample;
     const w=ramp(phase,.077,.174)*(1-ramp(phase,.868,.935));
     const scale=mix(1.99,2.16,w);
     const cx=mix(bx,768+1280*(nose[0]+nose[70]),lock);
@@ -121,7 +126,7 @@ export function motion(rig,d,ids,left) {
         // Only the edges of this clock are used (entry and exit blends).
         const scale=span?.[2]??1;
         const phase=u<.5?u/scale:1-(1-u)/scale;
-        const hand=illustratedWrist(path,t,elbow,pinW,sign,bx,by,mesh('Nose'),phase);
+        const hand=illustratedWrist(path,t,elbow,pinW,sign,bx,by,mesh('Nose'),phase,rig.wrist);
         hand.entry=handoff(phase,left,mesh(left?'ApproachFingers':'RaisedHandR'),pinW,pin);
         if(score.illustrated.nativePalms){
             // Same upper-arm rail as the R12 joint material. Use the
@@ -167,7 +172,7 @@ export function motion(rig,d,ids,left) {
 
 // Align the axes of the fingers before interpolating. Opposite-facing
 // edges otherwise move directly through each other when the palm rolls.
-const roll={wave:0,curl:-55,gather:-55,heart:-110,rest:-13,cup:8,fist:0,point:0,paw:0,offer:-28};
+const roll={wave:0,curl:-55,gather:-55,heart:-110,rest:-13,cup:8,fist:0,point:0,pinky:0,paw:0,offer:-28};
 export function silhouette(from,to,u){
     const a=drawingsUV[from],b=drawingsUV[to];
     const angle=(roll[to]-roll[from])*rad;

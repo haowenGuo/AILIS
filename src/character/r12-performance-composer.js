@@ -148,7 +148,8 @@ function choreograph(spec,p,intensity,joined) {
         key('TouchDip',t,clamp(gain*(h*dip+bounce+.15*flair*pulse(t,.2,.15)),0,.72));
         if(!contact&&p.body==='前倾')key('FormalBow',t,.24*h*bodyLimit);
         if(p.legs==='抬脚')key(dir>0?'TouchLift':'TouchSkip',t,(dir>0 ? .52:.78)*held(t-.035));
-        if(p.legs==='换重心')key('TouchStep',t,(dir>0?-.43:.53)*held(t-.03));
+        // Weight moves the pelvis. TouchStep is a travelling foot, not a hip control.
+        if(p.legs==='换重心')key(dir>0?'KneeL':'KneeR',t,.35*held(t-.03));
         if(p.legs==='并膝'||p.legs==='屈膝'){
             key('KneeL',t,.36*h+.08*r);key('KneeR',t,.36*h-.08*r);
         }

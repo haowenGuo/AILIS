@@ -53,6 +53,8 @@ test('pet relay throttles real amplitude, closes immediately, and cleans up list
     relay.speech({ phase: 'start', id: 'm1' }); level(.6);
     time += 10; level(.7); assert.equal(sent.length, 2);
     level(0); assert.equal(sent.at(-1).level, 0);
+    time += 10; level(.4); assert.equal(sent.at(-1).level, .4);
+    time += 33; level(.8); assert.equal(sent.at(-1).level, .8);
     relay.speech({ phase: 'start', id: 'm2' });
     relay.speech({ phase: 'end', id: 'm1' });
     time += 100; level(.9); assert.equal(sent.at(-1).messageId, 'm2');

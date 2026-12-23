@@ -319,9 +319,10 @@ function direct(id,type,t,side,put,extra){
         mouth(.98,.25+.61*beat(.468,.24));brow(.72,.6);
         look(.41*d,.15,enter);
         dip(.57*enter+.35*beat(.713,.145));
-        if(at(30,31,50,246,247,302,355))extra('TouchSkip',.75*beat(.475,.206));
-        if(id===30){dip(.82*beat(.293,.142)+.49*beat(.65,.113));put('TouchLift',.26,main)}
-        if(id===222){put('TouchLift',.36,main);put('Lean',-4.9,main)}
+        if(at(31,50,246,247,302,355))extra('TouchSkip',.75*beat(.475,.206));
+        if(id===30)put('TouchDip',.55*beat(.27,.17)+.31*beat(.64,.18));
+        // The high five already retracts one heel in its original score.
+        if(id===222)put('Lean',-4.9,main);
         break;
     case 'listen':
         body(14*d,-8,5.6*d,4.7*d,-.58*d);
@@ -462,71 +463,59 @@ function direct(id,type,t,side,put,extra){
         body(d*10,feet?-19:-3,-4.2*d,feet?d*4.5:-d*4.6,d*.71,k);
         look(feet?.71*d:.36*d,feet?-.86:-.17,main);
         if(feet)bend(.46*main);
-        if(run||at(394,395,401))dip(.71*(beat(.3,.153)+.56*beat(.587,.109)));
-        if(at(394,395))for(const key of ['KneeL','KneeR'])put(key,.88,main);
-        if(at(250,251,270,271,268,269,397))extra('TouchStep',d*.53*main);
-        if(at(258,396))put('TouchLift',.42,main);
-        if(swish||feet){
-            extra('SkirtFollow',d*.87*k);
-            if(swish)extra('TouchSweep',.7*beat(.618,.24));
-        }
+        if(run)dip(.38*(beat(.3,.153)+.56*beat(.587,.109)));
+        if(feet)put('SkirtFollow',.22*d,main);
         if(id===400)extra('Lean',1.6*Math.sin(11*Math.PI*t)*main);
-        if(id===401)extra('TouchSkip',.73*beat(.478,.17));
         if(at(250,251,270,271,397)){
-            put('Weight',d*.98,main);put('TouchStep',-d*.62,main);
-            put('Lean',-d*5.8,main);put('AilisAngleZ',d*4,main);
+            const support=id===397?d:-d;
+            put('Weight',support*.82,main);
+            put('Lean',-support*2.6,main);put('AilisAngleZ',support*3,main);
         }
         if(at(252,253,277,281,282,292,293)){
-            if(id===252){put('TouchLift',0,main);put('TouchSkip',.68,main);put('TouchStep',.41,main)}
+            if(id===252)put('TouchSkip',.68,main);
             else if(at(253,277))put('TouchLift',.57,main);
-            else {put('TouchStep',d*.17,main);put('TouchLift',0,main);dip(.2*main)}
+            else dip(.2*main);
             put('AilisAngleY',-24,main);bend(.4*main);
             look(.51*d,-1,hold(t,.16,.24,.71,.83));
         }
-        if(at(254,255,261,402)){
+        if(at(254,255,402)){
             const push=beat(.298,.142),land=beat(.633,.168);
-            put('TouchLift',id===402?.09:.24,push);put('TouchSkip',.72,land);
-            put('TouchStep',id===254?-.28:-.12,push);
             put('TouchDip',.34,push);
-            put('Lean',4.9*d,push);put('Lean',-4.9*d,land);
-            put('Weight',-.86*d,push);put('Weight',.87*d,land);
+            put('Lean',2.6*d,push);put('Lean',-2.6*d,land);
+            put('Weight',.72*d,push);put('Weight',-.72*d,land);
             put('TouchDip',.08,beat(.452,.138));
         }
         if(at(254,255)){
-            const phase=hold(t,.04,.189,.795,.938);
-            put('TouchLift',.35*beat(.303,.178),phase);put('TouchSkip',.74*beat(.625,.174),phase);
-            put('TouchStep',0,phase);
+            // Complete the landing before the other foot takes off.
+            const first=beat(.303,.145),second=beat(.625,.145);
+            put('TouchLift',.35*(d<0?first:second));
+            put('TouchSkip',.55*(d<0?second:first));
         }
         if(id===261){
             const load=hold(t,.112,.354,.482,.639),rise=beat(.68,.143);
-            put('TouchStep',0,main);put('TouchLift',0,main);put('TouchSkip',0,main);
-            put('TouchDip',1,load);put('FormalBow',.86,load);put('AilisAngleY',-24,load);
-            put('KneeL',1,load);put('KneeR',1,load);
-            put('TouchLift',.89,rise);put('AilisAngleY',13,rise);put('FormalBow',0,rise);
+            put('TouchDip',.59*load+.14*beat(.83,.12));put('FormalBow',.56,load);put('AilisAngleY',-17,load);
+            put('KneeL',.58,load);put('KneeR',.58,load);
+            put('AilisAngleY',10,rise);put('FormalBow',0,rise);
             put('Lean',-5,load);put('Lean',4,rise);
         }
         if(at(258,396)){
-            put('TouchLift',.43,main);dip(.48*(enter+release));
-            put('Weight',-.84,main);put('Lean',5.36,main);
+            put('TouchLift',.43*hold(t,.21,.41,.56,.79));put('TouchDip',.23*(enter+release));
+            put('Weight',-.84,main);put('Lean',2.3,main);
         }
         if(at(283,284,297,298,399)){
-            const sway=Math.sin((t-.09)*Math.PI*3.5);
-            put('Lean',5.17*d*sway,main);put('Weight',-.97*d*sway,main);
-            put('TouchSweep',.85,beat(.423,.285));
-            put('SkirtFollow',d*Math.sin((t-.168)*Math.PI*3.5),main);
-            put('TouchHem',.46,beat(.538,.237));
+            // No pinch here. The hem trails the weight shift instead of
+            // rising on both sides independently of the hands.
+            const sway=u=>beat(.36+u,.25)-.7*beat(.68+u,.24);
+            put('Lean',2.8*d*sway(0));put('Weight',-.68*d*sway(0));
+            put('SkirtFollow',.54*d*sway(.042));
         }
         if(at(394,395)){
-            if(id===394){
-                put('TouchStep',.58,enter);put('TouchStep',0,hold(t,.235,.417,.6,.928));
-                put('KneeL',1,main);put('KneeR',1,main);
-            }
-            put('TouchDip',id===394?.34:.98,main);
+            put('TouchDip',(id===394?.19:.55)*main);
             put('Lean',0,main);put('Weight',0,main);put('AilisAngleZ',0,main);
             put('AilisAngleX',0,main);
-            for(const key of ['KneeL','KneeR'])put(key,1,main);
+            for(const key of ['KneeL','KneeR'])put(key,id===394?.78:.47,main);
         }
-        if(id===401){put('TouchDip',.94,beat(.237,.16));put('TouchLift',.62,beat(.461,.142))}
+        if(id===401)put('TouchDip',.56*beat(.26,.19)+.22*beat(.62,.15));
         if(id===400){
             const tremble=Math.sin(12*Math.PI*t);
             put('Lean',tremble*3.15,main);put('AilisAngleZ',tremble*-4.1,main);

@@ -69,8 +69,7 @@ class AILISDesktopPlatformAdapter {
         };
     }
 
-    clampPositionToDisplay(bounds) {
-        const { workArea } = this.getDisplayMatching(bounds);
+    clampPositionToDisplay(bounds, { workArea } = this.getDisplayMatching(bounds)) {
         return {
             ...bounds,
             x: Math.min(Math.max(bounds.x, workArea.x), workArea.x + Math.max(0, workArea.width - bounds.width)),
@@ -273,8 +272,8 @@ class AILISDesktopPlatformAdapter {
     }
 
     getExpandedWindowLayout({ baseBounds, requestedExtraTop = 0, requestedExtraWidth = 0, normalizeExtraTop, normalizeExtraWidth } = {}) {
-        const safeBaseBounds = this.clampPositionToDisplay(baseBounds);
-        const display = this.getDisplayMatching(safeBaseBounds);
+        const display = this.getDisplayMatching(baseBounds);
+        const safeBaseBounds = this.clampPositionToDisplay(baseBounds, display);
         const workArea = display.workArea;
         const extraTopNormalizer = typeof normalizeExtraTop === 'function' ? normalizeExtraTop : (value) => Math.max(0, Number(value) || 0);
         const extraWidthNormalizer = typeof normalizeExtraWidth === 'function' ? normalizeExtraWidth : (value) => Math.max(0, Number(value) || 0);

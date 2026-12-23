@@ -68,6 +68,19 @@ export function createMaidScores(clips,refs) {
         else {
             score=compileStudio(clips,item);
             score.face=item.play.face ?? item.beats?.[0]?.emotion;
+            // Only standalone conversational takes can give their arms to the
+            // persistent layer. Sequences, touch stories and grips own their cuts.
+            const p=item.beats?.length===1 && item.beats[0].performance;
+            const hands=p && (p.hands || p.leftHand || p.rightHand);
+            if (item.play.face || (p && !hands && !p.body && !p.legs && !score.illustrated?.wrists)) {
+                score.faceOnly=true;
+            }
+            if (item.beats?.length===1 || item.play.clip) {
+                const paths=Object.values(score.illustrated?.wrists ?? {});
+                if (paths.length && paths.every(path=>!path.spans) && !score.contact && !score.grip && !score.folded) {
+                    score.armMode=hands ? 'pose' : 'stroke';
+                }
+            }
         }
         cache.set(id,score);
         if (cache.size>12) cache.delete(cache.keys().next().value);

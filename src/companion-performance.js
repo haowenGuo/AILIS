@@ -12,6 +12,7 @@ export function publishCompanionMouth(level) {
 export function createCompanionRelay({ target = globalThis.window, send, session, now = Date.now }) {
     let active = null;
     let lastFrame = -Infinity;
+    let lastLevel = 0;
     let sequence = 0;
     function emit(phase, level = 0) {
         if (active) send({ type: 'companion-voice', ...active, phase, level, at: now() });
@@ -19,11 +20,13 @@ export function createCompanionRelay({ target = globalThis.window, send, session
     function stop() { emit('end'); active = null; }
     function mouth(event) {
         if (!active) return;
-        // 相同窗口每秒最多传递 20 帧；闭口不等待节流，避免音频结束后嘴仍张着。
+        // Let a 30 FPS avatar relay every frame, including both edges of a pause.
         const level = event.detail?.level;
-        if (!Number.isFinite(level) || (level > 0 && now() - lastFrame < 50)) return;
+        if (!Number.isFinite(level) || (level === 0 && lastLevel === 0) ||
+            (level > 0 && lastLevel > 0 && now() - lastFrame < 30)) return;
         if (active.sessionId !== session()) { stop(); return; }
         lastFrame = now();
+        lastLevel = level;
         emit('frame', Math.max(0, Math.min(1, level)));
     }
     target?.addEventListener?.(COMPANION_MOUTH_EVENT, mouth);
@@ -39,6 +42,7 @@ export function createCompanionRelay({ target = globalThis.window, send, session
                 stop();
                 active = { id: `${payload.id || 'speech'}:${++sequence}`, messageId: payload.id || '', sessionId: session() };
                 lastFrame = -Infinity;
+                lastLevel = 0;
                 emit('start');
             } else if (payload.phase === 'end' && (!payload.id || payload.id === active?.messageId)) stop();
         },

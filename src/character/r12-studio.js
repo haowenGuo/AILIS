@@ -10,6 +10,9 @@ import {roles,stageArms} from './r12-studio-arms.js';
 import {polish} from './r12-polish.js';
 import {polishNumbers} from './r12-polish-catalog.js';
 import {compileBoard} from './r12-touch-boards.js';
+import {fitFootwork} from './r12-footwork.js';
+import {choreographSteps} from './r12-step-phrases.js';
+import {gathering} from './r12-shy-stories.js';
 
 // Eye opening, brow, lip corners, aperture, warmth, lower-lid arc, glance,
 // anticipation (in phrase fractions). Warmth is material, not a costume tint.
@@ -135,7 +138,7 @@ export function compileStudio(clips,item){
     if(item.play.refine&&!polishNumbers.has(Number(item.number)))
         item={...item,play:{...item.play,refine:false}};
     const score=compileTake(clips,item);
-    return item.play.refine?polish(score,item):score;
+    return fitFootwork(item.play.refine?polish(score,item):choreographSteps(score,item));
 }
 function compileTake(clips,item){
     const id=Number(item.number);
@@ -154,11 +157,12 @@ function compileTake(clips,item){
         }
     }
     const main=parts[0], seconds=frames/60;
-    const stage=!parts.some(p=>p.contact) && parts.some(p=>p.hands);
+    const cloth=item.play.zone==='dress' && clothPhrase(main.accent,main.side,seconds);
+    const stage=!cloth && !parts.some(p=>p.contact) && parts.some(p=>p.hands);
     const tracks=new Map();
     const ids=new Set(parts.flatMap(p=>Array.from(p.bank.keys())));
     for(const Id of ids){
-        if(stage && armId.test(Id))continue;
+        if((stage || cloth) && armId.test(Id))continue;
         const samples=new Float32Array(frames+1);
         const neutral=eye.test(Id)?1:0;
         for(const p of parts){
@@ -176,6 +180,7 @@ function compileTake(clips,item){
         tracks.set(Id,{Id,samples,lag:0,span:.2});
     }
     let wrists;
+    if(cloth)for(const c of cloth)tracks.set(c.Id,c);
     if(stage){
         const listen=clips.get('Listen');
         const clip={duration:seconds,curves:listen.curves};
@@ -207,6 +212,37 @@ function compileTake(clips,item){
         });
     });
     return {...score,illustrated:{id,wrists,windows,nativePalms:!!wrists,expression:expression(keys,seconds)}};
+}
+
+// The B2 grip keys are registered against the native hem at 0, .17 and .58.
+// Drive fingers and lace with the same track; the bow follows the gathering.
+function clothPhrase(accent,side,seconds){
+    let hem,body;
+    if(accent==='frillShake'){
+        const sign=side==='L'?-1:1;
+        hem=[.8,0,1.16,.49,1.44,.15,1.72,.58,2.02,.18,2.32,.46,2.67,.22,3.12,0];
+        body={Weight:[.46,0,1.29,.43*sign,2.14,.28*sign,2.86,0],
+            SkirtFollow:[.7,0,1.24,.49*sign,1.56,-.33*sign,1.86,.42*sign,2.16,-.26*sign,2.44,.29*sign,3.1,0]};
+    }else if(accent==='curtsy'){
+        hem=[.8,0,1.25,.49,1.74,.58,2.23,.55,2.68,.4,3.12,0];
+        const knee=[.9,0,1.53,.41,1.96,.61,2.21,.57,2.93,0];
+        body={TouchDip:[.87,0,1.47,.48,1.95,.93,2.14,.88,2.98,0],KneeL:knee,KneeR:knee,
+            FormalBow:[.93,0,1.98,.79,2.31,.64,3.06,0],AilisAngleY:[.82,0,1.94,-19,2.31,-14,3.12,0]};
+    }else if(accent==='showSkirt'){
+        hem=[.8,0,1.16,.42,1.52,.58,2.07,.55,2.51,.57,3.12,0];
+        body={TouchTip:[.41,0,1.33,-.23,2.27,.22,3.05,0],Weight:[.5,0,1.36,-.57,2.35,.53,3.1,0],
+            TouchDip:[2.44,0,2.93,.23,3.45,0],FormalBow:[2.45,0,3.03,.37,3.58,0]};
+    }else return;
+    const {arms}=gathering(hem);
+    const scale=seconds/3.84;
+    for(const s of ['L','R']){
+        arms[s]=arms[s].map(([t,...pose])=>[t*scale,...pose]);
+        arms.hands[s]=arms.hands[s].map(([kind,on,off])=>[kind,on*scale,off*scale]);
+    }
+    const timed=Object.fromEntries(Object.entries({...body,TouchHem:hem}).map(([key,values])=>
+        [key,values.map((v,i)=>i%2?v:v*scale)]));
+    return compileBoard({duration:seconds,curves:[]},{...arms,seconds,body:timed})
+        .filter(c=>armId.test(c.Id)||Object.hasOwn(timed,c.Id.slice(5)));
 }
 // Authoring directions are screen sides; a rest side retains the native drawing.
 // Pinch the apron or a single skirt edge instead of reusing a full curtsy.
@@ -267,6 +303,6 @@ const retakeRoles={
     126:['bow','bow'],127:['bow','bow'],128:['thanks','downcast'],139:['thanks','rest'],
     150:['first','second'],153:['hush','rest'],
     181:['cheek','rest'],182:['rest','cheek'],206:['paw','rest'],
-    297:['fan','rest'],298:['rest','fan'],318:['rest','thanks'],
+    318:['rest','thanks'],
     326:['rest','stop'],329:['rest','palm']
 };

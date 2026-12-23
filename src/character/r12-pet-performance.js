@@ -60,11 +60,26 @@ export const tapLibrary = Object.fromEntries(Object.keys(tapStories).map(name =>
 // The seven new reactions require the opt-in cheek rig. Keep the accepted
 // five in the normal desktop build and never mix the two rotations.
 const pats=boards.some(b=>b.key==='S1') ? ['S1','S2','S3','S4','S5','S6','S7'] : ['D1','E1','F1','G1','H1'];
-export const tapCycles = {
+export const reviewCycles = {
     ...tapLibrary,
     hair: tapLibrary.hair.filter(([beat]) => pats.includes(beat.accent))
 };
 
+// Keep the rehearsal catalogue stable, even when a take is off the live bill.
+// Publish both sides together. New lower-body drawings require a contact review.
+const released = (zone, keys) => reviewCycles[zone].filter(([beat]) => keys.includes(beat.accent ?? beat.motion));
+export const tapCycles = {
+    ...reviewCycles,
+    shoes: released('shoes', ['D4','E4','F4','G4','H4','B3','windUp','peek',
+        'footFlick','tapRush','skate','heelFreeze','doubleDip','tickle','shuffle','toe']),
+    dress: released('dress', ['B2','hemCheck','spotlight','encoreBow','taDa','flourish','Curious',
+        'frillShake','curtsy','showSkirt'])
+};
+
+const replyTaps = new Set(Object.entries(tapCycles).flatMap(([zone, stories]) =>
+    stories.filter(([beat]) =>
+        boards.some(b => b.zone === zone && b.reply && b.key === beat.accent) ||
+        encores[zone]?.some(b => b.reply && b.key === beat.accent))));
 
 function pulse(t, center, radius) {
     const x = Math.abs(t - center) / radius;
@@ -103,6 +118,8 @@ export class R12PetPerformance {
         this.pressed = false;
         this.remaining = [];
         this.unplayed = new Map();
+        this.lastTap = new Map();
+        this.tapRandom = Math.random;
     }
     available() {
         const a = this.avatar;
@@ -133,19 +150,18 @@ export class R12PetPerformance {
     }
     tap(name, side = 'R') {
         if (!Object.hasOwn(tapCycles, name) || !this.available()) return false;
-        const choices = tapCycles[name];
-        const remaining = this.unplayed.get(name) ?? choices.slice();
-        // A second touch while she is still reacting gets a reply from the
-        // same set. Consume it once, not again at its normal rotation slot.
+        // Lazy shuffle bag: draw without replacement so a reply can take
+        // priority mid-gesture without skipping the other stories.
+        const remaining = this.unplayed.get(name) ?? tapCycles[name];
+        const previous = this.lastTap.get(name);
+        const eligible = remaining.length > 1 ? remaining.filter(story => story !== previous) : remaining;
         const continuing = this.active?.owner === 'touch' && this.active.name === name;
-        const reply = continuing && (boards.find(item => item.zone === name && item.reply &&
-            remaining.some(([b]) => b.accent === item.key)) || encores[name]?.find(item => item.reply &&
-            remaining.some(([b]) => b.accent === item.key)));
-        let index = reply ? remaining.findIndex(([b]) => b.accent === reply.key) : 0;
-        if (continuing && remaining[index] === this.active.beats && remaining.length > 1) index = 1;
-        if (!this.start(name, remaining[index], 'touch', side)) return false;
-        remaining.splice(index, 1);
-        if (remaining.length) this.unplayed.set(name, remaining);
+        const replies = continuing ? eligible.filter(story => replyTaps.has(story)) : [];
+        const pool = replies.length ? replies : eligible;
+        const selected = pool[Math.floor(this.tapRandom() * pool.length)];
+        if (!this.start(name, selected, 'touch', side)) return false;
+        this.lastTap.set(name, selected);
+        if (remaining.length > 1) this.unplayed.set(name, remaining.filter(story => story !== selected));
         else this.unplayed.delete(name);
         return true;
     }

@@ -41,11 +41,48 @@ test('R12 tailoring holds the sole and lower frill, with no cumulative edits',()
                 assert.equal(v[i+1],raw[i+1]);
             }
         }else if(part.kind==='Ruffle'){
-            assert.ok(v[1]>raw[1]);
-            assert.equal(v.at(-1),raw.at(-1));
+            // Both grids leave curvature to the shader. A peaked first row
+            // would apply it twice and expose a notch in the narrower trim.
+            const stride=part.edge+2;
+            for(let j=1;j<stride;j+=2){
+                assert.ok(Math.abs((v[j]-raw[j])*2560-5)<1e-4);
+                assert.equal(v[4*stride+j],raw[4*stride+j]);
+                for(let h=j+stride;h<v.length;h+=stride)assert.ok(v[h]<v[h-stride]);
+            }
         }else assert.equal(v[1],raw[1]);
     }
     assert.deepEqual(d,source);
+});
+
+test('travel keeps both sides of the knee seam together and the sole on its shadow',()=>{
+    const d=fixture();
+    for(const prefix of ['L','R','RearR']){
+        for(const kind of ['Thigh','Calf']){
+            d.ids.push(prefix==='RearR'?'Rear'+kind+'R':kind+prefix);
+            d.vertexPositions.push(Float32Array.of(0,(1280-1200)/2560,0,(1280-1740)/2560));
+        }
+    }
+    const original=structuredClone(d);
+    let stride=0;
+    const parts=footingParts(d,true,s=>s==='L'?-stride:stride);
+    const project=id=>parts.get(d.ids.indexOf(id)).project(d.vertexPositions[d.ids.indexOf(id)]);
+    for(const [rear,side] of [['','L'],['','R'],['Rear','R']]){
+        stride=0;
+        const shoe=parts.get(d.ids.indexOf(rear+'Shoe'+side)).foot;
+        const rest=structuredClone(shoe.pose().contacts);
+        for(const amount of [53,112,13,0]){
+            stride=amount;
+            const v=project(rear+'Thigh'+side);
+            assert.deepEqual(v,project(rear+'Calf'+side));
+            assert.equal(v[0],0);
+            assert.ok(amount===0?v[2]===0:Math.abs(v[2]*2560)>amount*.35);
+            for(const [i,p] of shoe.pose().contacts.entries()){
+                assert.ok(Math.abs((p.x-rest[i].x)*2560-(side==='L'?-amount:amount))<.001);
+                assert.equal(p.y,rest[i].y);
+            }
+        }
+    }
+    assert.deepEqual(d,original);
 });
 
 test('R12 shoe and sock move in the same ankle frame after a quarter turn',()=>{

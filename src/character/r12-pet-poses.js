@@ -84,6 +84,7 @@ const reflect = key => key.replace(/([LR])(?=Open$|Y$|$)/, side => side === 'R' 
 // These R12 deformers are not present on the standard motion tracks. Keep
 // their release times with their ids so even interrupted releases are tracked.
 export const touchRelease = {
+    ParamTouchTravelL: .32, ParamTouchTravelR: .32,
     ...Object.fromEntries(extensionIds.map(id => [id,.32])),
     ParamKneeL: .36, ParamKneeR: .36, ParamAnkleL: .36, ParamAnkleR: .36,
     ParamStageNearL: .55, ParamStageNearR: .55, ParamStageOfferL: .55, ParamStageOfferR: .55

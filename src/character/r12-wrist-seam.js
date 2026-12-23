@@ -214,8 +214,8 @@ export function attachWristSeams(core,rig) {
     }
     core.getDrawableVertices=function(index){
         let raw=original.call(this,index);
-        if(!rig.directed?.wrists && !rig.cheekExit?.wrists)return raw;
-        const illustrated=(rig.outgoing??rig).directed?.illustrated;
+        if(!rig.gesture && !rig.directed?.wrists && !rig.cheekExit?.wrists)return raw;
+        const illustrated=rig.gesture || (rig.outgoing??rig).directed?.illustrated;
         if(illustrated && shoulders?.has(index))return shoulders.get(index)(raw);
         const part=parts.get(index);
         // A contact in-between samples both posed drawings, including the

@@ -2031,6 +2031,98 @@ function applyPetWindowLayout(layout, { updateWindow = true } = {}) {
     petWindow.webContents.send('ailis:pet-window-layout', layout);
 }
 
+// The renderer owns hit testing and the drag threshold. Once captured, follow
+// native moves even when Live2D is busy and its pointermove IPC is delayed.
+function onPetDragMouse(_event, mouse) {
+    if (!petDragState?.moving) return;
+    if (mouse.type === 'mouseUp' && mouse.button === 'left') {
+        movePetWindow();
+        finishPetDrag();
+    } else if (mouse.type === 'mouseMove') {
+        movePetWindow();
+    }
+}
+
+function finishPetDrag() {
+    if (!petDragState) return;
+    petDragState = null;
+    if (petWindow && !petWindow.isDestroyed()) updateWindowState('petWindow', petWindow);
+}
+
+function movePetWindow(payload = {}) {
+    let deltaX = 0;
+    let deltaY = 0;
+    if (petDragState?.cursor && petDragState?.baseBounds) {
+        const cursor = screen.getCursorScreenPoint();
+        const last = petDragState.lastCursor;
+        if (last && last.x === cursor.x && last.y === cursor.y) return;
+        petDragState.lastCursor = cursor;
+        deltaX = cursor.x - petDragState.cursor.x;
+        deltaY = cursor.y - petDragState.cursor.y;
+    } else {
+        if (!payload.deltaX && !payload.deltaY) return;
+        const rawDeltaX = Number(payload.deltaX || 0);
+        const rawDeltaY = Number(payload.deltaY || 0);
+        deltaX = Number.isFinite(rawDeltaX) ? rawDeltaX : 0;
+        deltaY = Number.isFinite(rawDeltaY) ? rawDeltaY : 0;
+    }
+
+    if (petWindowLayout && petDialogueCollapsedBounds) {
+        const baseBounds = petDragState?.baseBounds ?? petDialogueCollapsedBounds;
+        const movedBaseBounds = {
+            ...baseBounds,
+            x: Math.round(baseBounds.x + deltaX),
+            y: Math.round(baseBounds.y + deltaY)
+        };
+        const layout = getPetDialogueExpandedLayout(
+            movedBaseBounds,
+            petDragState?.extraTop ?? petDialogueExtraTop,
+            petDragState?.extraWidth ?? petDialogueExtraWidth
+        );
+
+        if (
+            petDragState?.lastAppliedExpandedBounds &&
+            petDragState.lastAppliedExpandedBounds.x === layout.expandedBounds.x &&
+            petDragState.lastAppliedExpandedBounds.y === layout.expandedBounds.y &&
+            petDragState.lastAppliedExpandedBounds.width === layout.expandedBounds.width &&
+            petDragState.lastAppliedExpandedBounds.height === layout.expandedBounds.height
+        ) {
+            return;
+        }
+        if (petDragState) {
+            petDragState.lastAppliedBounds = { ...layout.baseBounds };
+            petDragState.lastAppliedExpandedBounds = { ...layout.expandedBounds };
+        }
+        applyPetWindowLayout(layout);
+        return;
+    }
+
+    const bounds = petDragState?.baseBounds
+        ? { ...petDragState.baseBounds }
+        : petWindow.getBounds();
+    const nextBounds = desktopPlatformAdapter.clampPositionToDisplay({
+        ...bounds,
+        x: Math.round(bounds.x + deltaX),
+        y: Math.round(bounds.y + deltaY)
+    });
+
+    if (
+        petDragState?.lastAppliedBounds &&
+        petDragState.lastAppliedBounds.x === nextBounds.x &&
+        petDragState.lastAppliedBounds.y === nextBounds.y &&
+        petDragState.lastAppliedBounds.width === nextBounds.width &&
+        petDragState.lastAppliedBounds.height === nextBounds.height
+    ) {
+        return;
+    }
+    if (petDragState) {
+        petDragState.lastAppliedBounds = { ...nextBounds };
+    }
+    petWindow.setBounds(nextBounds);
+    desktopState.petWindow.bounds = nextBounds;
+    desktopState.petWindow.visible = petWindow.isVisible();
+}
+
 function getCurrentPetScale() {
     return normalizePetScale(desktopState?.preferences?.petScale || DEFAULT_PET_SCALE);
 }
@@ -2070,6 +2162,7 @@ function stopPetCursorTracking() {
 function startPetCursorTracking() {
     stopPetCursorTracking();
     petCursorTrackingTimer = setInterval(() => {
+        if (petDragState?.moving) return;
         if (!petWindow || petWindow.isDestroyed() || !petWindow.isVisible()) {
             return;
         }
@@ -3545,6 +3638,7 @@ function getWindowMinimumSize(key) {
 }
 
 function updateWindowState(key, window, options = {}) {
+    if (key === 'petWindow' && petDragState?.moving && !options.immediate) return;
     if (!window || !desktopState?.[key]) {
         return;
     }
@@ -4750,6 +4844,10 @@ function createPetWindow() {
     openExternalLinks(petWindow);
     hookRendererDiagnostics(petWindow, 'pet');
     hookWindowPersistence('petWindow', petWindow);
+    petWindow.webContents.on('before-mouse-event', onPetDragMouse);
+    petWindow.webContents.on('render-process-gone', finishPetDrag);
+    petWindow.on('blur', finishPetDrag);
+    petWindow.on('hide', finishPetDrag);
     petWindow.on('hide', stopPetCursorTracking);
     petWindow.on('show', startPetCursorTracking);
 
@@ -5710,80 +5808,8 @@ function registerIpc() {
             return;
         }
 
-        let deltaX = 0;
-        let deltaY = 0;
-        if (petDragState?.cursor && petDragState?.baseBounds) {
-            const cursor = screen.getCursorScreenPoint();
-            deltaX = cursor.x - petDragState.cursor.x;
-            deltaY = cursor.y - petDragState.cursor.y;
-        } else {
-            const rawDeltaX = Number(payload.deltaX || 0);
-            const rawDeltaY = Number(payload.deltaY || 0);
-            deltaX = Number.isFinite(rawDeltaX) ? rawDeltaX : 0;
-            deltaY = Number.isFinite(rawDeltaY) ? rawDeltaY : 0;
-        }
-
-        if (petWindowLayout && petDialogueCollapsedBounds) {
-            const baseBounds = petDragState?.baseBounds
-                ? { ...petDragState.baseBounds }
-                : { ...petDialogueCollapsedBounds };
-            const movedBaseBounds = desktopPlatformAdapter.clampPositionToDisplay({
-                ...baseBounds,
-                x: Math.round(baseBounds.x + deltaX),
-                y: Math.round(baseBounds.y + deltaY)
-            });
-            const layout = getPetDialogueExpandedLayout(
-                movedBaseBounds,
-                petDragState?.extraTop ?? petDialogueExtraTop,
-                petDragState?.extraWidth ?? petDialogueExtraWidth
-            );
-
-            petDialogueCollapsedBounds = layout.baseBounds;
-            petDialogueExtraTop = layout.extraTop;
-            petDialogueExtraWidth = layout.extraWidth;
-            desktopState.petWindow.bounds = layout.baseBounds;
-            desktopState.petWindow.visible = petWindow.isVisible();
-            if (
-                petDragState?.lastAppliedExpandedBounds &&
-                petDragState.lastAppliedExpandedBounds.x === layout.expandedBounds.x &&
-                petDragState.lastAppliedExpandedBounds.y === layout.expandedBounds.y &&
-                petDragState.lastAppliedExpandedBounds.width === layout.expandedBounds.width &&
-                petDragState.lastAppliedExpandedBounds.height === layout.expandedBounds.height
-            ) {
-                return;
-            }
-            if (petDragState) {
-                petDragState.lastAppliedBounds = { ...layout.baseBounds };
-                petDragState.lastAppliedExpandedBounds = { ...layout.expandedBounds };
-            }
-            applyPetWindowLayout(layout);
-            return;
-        }
-
-        const bounds = petDragState?.baseBounds
-            ? { ...petDragState.baseBounds }
-            : petWindow.getBounds();
-        const nextBounds = desktopPlatformAdapter.clampPositionToDisplay({
-            ...bounds,
-            x: Math.round(bounds.x + deltaX),
-            y: Math.round(bounds.y + deltaY)
-        });
-
-        if (
-            petDragState?.lastAppliedBounds &&
-            petDragState.lastAppliedBounds.x === nextBounds.x &&
-            petDragState.lastAppliedBounds.y === nextBounds.y &&
-            petDragState.lastAppliedBounds.width === nextBounds.width &&
-            petDragState.lastAppliedBounds.height === nextBounds.height
-        ) {
-            return;
-        }
-        if (petDragState) {
-            petDragState.lastAppliedBounds = { ...nextBounds };
-        }
-        petWindow.setBounds(nextBounds);
-        desktopState.petWindow.bounds = nextBounds;
-        desktopState.petWindow.visible = petWindow.isVisible();
+        if (petDragState) petDragState.moving = true;
+        movePetWindow(payload);
     });
 
     ipcMain.on('ailis:end-drag-pet-window', (event) => {
@@ -5791,10 +5817,7 @@ function registerIpc() {
         if (sourceWindow && sourceWindow !== petWindow) {
             return;
         }
-        petDragState = null;
-        if (petWindow && !petWindow.isDestroyed()) {
-            updateWindowState('petWindow', petWindow);
-        }
+        finishPetDrag();
     });
 
     ipcMain.on('ailis:set-pet-mouse-passthrough', (event, payload = {}) => {

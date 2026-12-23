@@ -203,13 +203,13 @@ test('only a reaching palm grows; the opposite foot keeps support',()=>{
     }
 });
 
-test('curtsy changes depth before the step and releases the cloth before opening the fingers',()=>{
+test('curtsy keeps both shoes planted and releases the cloth before opening the fingers',()=>{
     const curves=new Map(petCurves(clip,'B2','R').map(c=>[c.Id,c.samples]));
     const at=(name,i)=>curves.get('ParamTouch'+name)[i];
-    assert.ok(switchArt('ParamTouchBackStep'));
+    for(const key of ['Step','BackStep','Lift','Skip'])
+        assert.ok(!curves.get('ParamTouch'+key)?.some(Boolean),key);
+    assert.ok(at('Hem',98)>.9 && at('Dip',98)>.5);
     for(let i=0;i<=186;i++){
-        assert.ok([0,1].includes(at('BackStep',i)));
-        if(at('Step',i)<0)assert.equal(at('BackStep',i),1);
         if(at('Hem',i)>0){
             assert.equal(at('PinchL',i),1);
             assert.equal(at('PinchR',i),1);

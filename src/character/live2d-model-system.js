@@ -13,7 +13,10 @@ import { attachJointMaterial } from './r12-joint-material.js';
 import { attachWaveHeart } from './r12-wave-heart/hand-material.js';
 import { composePerformance } from './r12-performance-composer.js';
 import { cheekExit } from './r12-cheek-arcs.js';
+import { GestureLayer } from './r12-gesture-layer.js';
+import { fitFootwork } from './r12-footwork.js';
 import { publishCompanionMouth } from '../companion-performance.js';
+import { createMouthTrack } from './speech-mouth-track.js';
 export const LIVE2D_RUNTIME_HASHES = Object.freeze({
     core: '25ae938cb4fe282ce189b357bcc97e603d1e1f7ec78bf04150d401c23cdc792f',
     vendor: '5614646efe5fab218317c0adc8ea2c6fe979212ed08de693e46bccbb8bb0c845'
@@ -178,7 +181,8 @@ function weightedFace(parameters, weight) {
     });
 }
 const smooth = (x) => { const t = clamp(x); return t * t * (3 - 2 * t); };
-class MaidPerformance {
+const bodyChannels = new Set(['ParamAilisAngleX', 'ParamAilisAngleY', 'ParamAilisAngleZ', 'ParamLean', 'ParamWeight']);
+export class MaidPerformance {
     static async create(modelUrl, motions, parameters, bounds) {
         const clips = new Map();
         const ids = new Set(['AilisAngleX', 'AilisAngleY', 'AilisAngleZ', 'EyeLOpen', 'EyeROpen', 'EyeBallX', 'EyeBallY',
@@ -250,6 +254,7 @@ class MaidPerformance {
         this.t = 0;
         this.clock = 0;
         this.pose = {};
+        this.bodyVelocity = {};
         this.gaze = [0, 0];
         this.target = [0, 0];
         this.focus = 0;
@@ -269,13 +274,12 @@ class MaidPerformance {
                 this.authoredFace = segment.emotion;
                 this.holdAt = segment.end;
                 this.rate = segment.end && armSpan > 0 ?
-                    Math.max(.65, Math.min(1.55, (segment.end - this.t) / armSpan)) : 1;
+                    Math.max(.65, Math.min(1.15, (segment.end - this.t) / armSpan)) : 1;
                 return true;
             }
             const take = this.maid.directed(beat);
             if (take) {
                 this.play('Listen', 'cue', null, null, take);
-                if (armSpan > 0) this.rate = Math.max(1, Math.min(1.45, take.peak / armSpan));
                 return true;
             }
         }
@@ -283,18 +287,31 @@ class MaidPerformance {
         const previous = prior?.linked && !this.cheekExit && this.t >= prior.peak &&
             this.t < prior.seconds * .87 ? prior.acting : undefined;
         const score = composePerformance(this.clips, performance, intensity, this.joined, emotion, armSpan, previous, armDetail);
-        return score && this.play('Listen', 'cue', null, null, score);
+        return score && this.play('Listen', 'cue', null, null, this.maid ? fitFootwork(score) : score);
     }
-    play(action, owner = 'cue', accent, side, score = null) {
+    play(action, owner = 'cue', accent, side, score = null, { interrupted = false } = {}) {
         const aliases = this.clips.has('FarewellWave') ? maidAliases : originalCatalog.aliases;
         const name = aliases.get(String(action).trim().toLowerCase());
         if (!this.clips.has(name))
             return false;
-        const clip = !score && !accent ? this.maid?.clip(name) : null;
+        // A new chunk of audio is not a request for the generic Speak arm sweep.
+        const voiceOnly = name === 'Speak' && owner === 'speech' && this.gesture;
+        const clip = !score && !accent ? this.maid?.clip(voiceOnly ? 'Idle' : name) : null;
         if (name !== 'Idle') score ??= clip;
         this.from = { ...this.pose };
+        this.carry = { ...this.bodyVelocity };
+        this.cutTime = this.clock;
         this.fromPaws = this.pawsWeight || 0;
-        if (this.directed && !this.cheekExit) {
+        this.settling = !!this.directed && (name === 'Idle' || name === 'Speak');
+        const takeArms = this.maid && owner === 'cue' && score?.armMode;
+        if (this.gesture && takeArms) this.cheekExit = null;
+        if (!this.cheekExit && this.gesture) {
+            if (interrupted || !(name === 'Idle' || voiceOnly || score?.faceOnly || takeArms)) {
+                this.gesture = new GestureLayer(null, this.gesture);
+                this.cheekExit = () => !!this.gesture;
+                this.cheekExit.wrists = true;
+            }
+        } else if (this.directed && !this.cheekExit) {
             const old = this.directed.illustrated;
             const moving = !old || old.wrists || old.windows || this.directed.grip || this.directed.folded ||
                 this.pose.ParamTouchHideL || this.pose.ParamTouchHideR;
@@ -309,6 +326,7 @@ class MaidPerformance {
         this.authoredFace = score?.face;
         if (isBoard(this.accent) && !this.cheekExit) this.cheekExit = boardExit(this.accent,this.petCurves,this.t,this.clock);
         if (this.accent === 'faceFrame' && !this.cheekExit) this.cheekExit = cheekExit(this.petCurves, this.t, this.clock);
+        if (takeArms && !this.cheekExit) this.gesture = new GestureLayer(score, this.gesture);
         if (this.cheekExit) {
             // The exit owns these outgoing channels, not the generic fade.
             for (const id of Object.keys(this.from)) {
@@ -346,7 +364,9 @@ class MaidPerformance {
         const dt = Math.min(.1, Math.max(0, (now - this.last) / 1000));
         this.last = now;
         this.clock += dt;
-        if (!this.cheekExit || (this.owner !== 'touch' && !this.directed)) this.t += dt * (this.rate ?? 1);
+        if (!this.cheekExit || (this.owner !== 'touch' && !this.directed)) {
+            this.t += dt * (this.rate ?? 1);
+        }
         else if (this.directed && this.cheekExit.leadTime)
             this.t = this.cheekExit.leadTime(this.clock, this.directed);
         if (this.holdAt != null) this.t = Math.min(this.t, this.holdAt);
@@ -377,8 +397,15 @@ class MaidPerformance {
             let v = samples[i] + (samples[Math.min(i + 1, samples.length - 1)] - samples[i]) * u;
             if (this.reach && switchArt(Id)) v = samples[i];
             if (this.accent && !this.petCurves) v = petAccent(this.accent, this.t, Id, v);
-            if (this.from?.[Id] !== undefined && !(this.joined && switchArt(Id)))
-                v = this.from[Id] + (v - this.from[Id]) * smooth((this.t - lag) / span);
+            if (this.from?.[Id] !== undefined && !(this.joined && switchArt(Id))) {
+                const blend = this.settling && !/Eye|Brow|Mouth/.test(Id) ? Math.max(span, .55) : span;
+                v = this.from[Id] + (v - this.from[Id]) * smooth((this.t - lag) / blend);
+                if (this.carry[Id]) {
+                    // Preserve the outgoing head/torso velocity even on a second cut.
+                    const age = this.clock - this.cutTime;
+                    v += this.carry[Id] * age * (1 - clamp(age / Math.min(.24, blend))) ** 2;
+                }
+            }
             if (Id === 'ParamMouthOpenY' && (speaking || this.closed || this.name === 'Speak'))
                 v = 0;
             if (Id === 'ParamBreath' && this.name!=='Yawn')
@@ -396,6 +423,8 @@ class MaidPerformance {
                 if (Id === 'ParamShoulderL' || Id === 'ParamShoulderR')
                     v += pose.speechPulse * pose.bodyWeight * pose.speechWeight * .3;
             }
+            if (bodyChannels.has(Id) && dt > 0 && this.pose[Id] !== undefined)
+                this.bodyVelocity[Id] = (v - this.pose[Id]) / dt;
             this.pose[Id] = v;
             if (Id === 'ParamEyeBallX' || Id === 'ParamEyeBallY') {
                 const j = Id === 'ParamEyeBallX' ? 0 : 1;
@@ -404,9 +433,13 @@ class MaidPerformance {
             }
             set(Id, Id.startsWith('ParamArmFront') ? (v>=.5 ? 1 : 0) : v);
         }
+        if (this.gesture && !this.gesture.step(dt, this.pose, set, this.directed)) this.gesture = null;
         if (this.cheekExit) {
             if (!this.cheekExit(this.clock, this.pose, set, this.directed)) {
                 this.cheekExit = this.outgoing = null;
+                // A touch or grip may have owned the incoming cue's first frames.
+                if (this.maid && this.owner === 'cue' && this.directed?.armMode && !this.gesture)
+                    this.gesture = new GestureLayer(this.directed);
             } else if (this.outgoing) this.outgoing.t = this.cheekExit.sampleTime;
         }
         if (this.accent === 'paws' || this.fromPaws) {
@@ -644,6 +677,11 @@ export class Live2DModelSystem {
         this.model.position.set(width / 2, height / 2);
     }
     writeFrame(now) {
+        // Sample on the Cubism draw pass, not the preceding animation frame.
+        if (this.isSpeaking && this.readAudioMouth) {
+            const level = this.readAudioMouth();
+            if (level != null) this.setLipSyncValue(level);
+        }
         const params = this.core._model.parameters;
         const values = params.values;
         const set = (id, value) => {
@@ -915,7 +953,11 @@ export class Live2DModelSystem {
         if (['idle', 'activity'].includes(this.performanceRig.owner))
             this.performanceRig.play('Speak', 'speech');
     }
-    startAudioDrivenSpeech() {
+    createAudioLipSyncTrack(buffer) {
+        return createMouthTrack(buffer, this.lipSyncSettings);
+    }
+    startAudioDrivenSpeech(readAudioMouth = null) {
+        this.readAudioMouth = readAudioMouth;
         this.isSpeaking = true;
         this.useExternalLipSync = true;
         this.externalLipSyncValue = 0;
@@ -924,7 +966,7 @@ export class Live2DModelSystem {
     updateAudioLipSync(rms, deltaSeconds) {
         this.setLipSyncValue(stepLive2DMouth(this.externalLipSyncValue, rms, deltaSeconds, this.lipSyncSettings));
     }
-    startFallbackSpeech() { this.isSpeaking = true; this.useExternalLipSync = false; this.beginSpeechMotion(); }
+    startFallbackSpeech() { this.readAudioMouth = null; this.isSpeaking = true; this.useExternalLipSync = false; this.beginSpeechMotion(); }
     setLipSyncValue(value) {
         this.isSpeaking = true;
         this.useExternalLipSync = true;
@@ -933,6 +975,7 @@ export class Live2DModelSystem {
             publishCompanionMouth(this.externalLipSyncValue);
     }
     stopSpeaking() {
+        this.readAudioMouth = null;
         if (this.isSpeaking && this.characterRuntime) {
             publishCompanionMouth(0);
             this.performanceRig.closeMouth();
@@ -953,8 +996,8 @@ export class Live2DModelSystem {
             return;
         if (this.characterRuntime && interrupted) {
             this.restSurface();
-            if (this.performanceRig.owner !== 'idle')
-                this.performanceRig.play('Idle');
+            if (this.performanceRig.owner !== 'idle' || this.performanceRig.gesture)
+                this.performanceRig.play('Idle', 'idle', null, null, null, { interrupted: true });
         }
         ++this.expressionSequence;
         this.releaseExpression();

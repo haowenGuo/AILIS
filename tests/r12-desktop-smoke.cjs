@@ -8,8 +8,10 @@ const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'ailis-r12-'));
 app.setPath('userData',scratch);
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 const waveCheck=process.env.AILIS_R12_WAVE_HEART==='1';
-const maidCheck=process.env.AILIS_R12_MAID_CHECK==='1';
-if (process.env.AILIS_R12_PET_REACTIONS==='1'||waveCheck||maidCheck) {
+const contactCheck=process.env.AILIS_R12_FOOT_CONTACT==='1';
+const speechCheck=process.env.AILIS_R12_SPEECH_SYNC==='1';
+const maidCheck=process.env.AILIS_R12_MAID_CHECK==='1'||contactCheck;
+if (process.env.AILIS_R12_PET_REACTIONS==='1'||waveCheck||maidCheck||speechCheck) {
     for (const option of ['disable-renderer-backgrounding','disable-backgrounding-occluded-windows','disable-background-timer-throttling'])
         app.commandLine.appendSwitch(option);
 }
@@ -60,20 +62,17 @@ async function checkPetReactions(win, js) {
         A1:'DrapeL',A2:'Puff',A3:'Sweep',A4:'Knot',B1:'OpenL',B2:'Hem',
         B3:'Lift',B4:'HeartR',C1:'FistL',C2:'DrapeR',C3:'PinkyL',C4:'Puff'};
     const zones = [['Roots','hair',.28,'D1'],['Clip','clip'],['IrisR','face',.5,'boop'],['Bow','ribbon'],
-        ['HandR','hand',.5,'snatch'],['Apron','dress',.5,'hemCheck'],['ShoeL','shoes',.5,'footFlick']];
+        ['HandR','hand',.5,'snatch'],['Apron','dress',.5,'hemCheck'],['ShoeL','shoes',.5,'windUp']];
     const repeat = [
         ...['E1','F1','G1','H1','D1','E1'].map(k=>['Roots','hair',.28,k]),
 
         ...['winkCode','noNo','faceFrame','sideEye','caught','cheek'].map(k=>['IrisR','face',.5,k]),
         ...['airCircle','palmBeat','afterYou','baton','thankYou','catchPalm'].map(k=>['HandR','hand',.5,k]),
-        ...['fanSkirt','frillShake','teaTray','spotlight','encoreBow','tidy'].map(k=>['Apron','dress',.5,k]),
-        ...['windUp','tapRush','skate','heelFreeze','quietFeet','balance'].map(k=>['ShoeL','shoes',.5,k]),
-        ['Roots','hair',.28,'F1'],['Face','face',.74,'pout'],['ForeL','hand',.5,'ripple'],
-        ['Apron','dress',.5,'taDa'],['ShoeR','shoes',.5,'doubleDip'],['Roots','hair',.28,'G1'],
-        ['IrisR','face',.5,'squint'],['HandR','hand',.5,'offer'],['Apron','dress',.5,'curtsy'],
-        ['ShoeL','shoes',.5,'tickle'],['Roots','hair',.28,'H1'],['Face','face',.74,'giggle'],['ForeL','hand',.5,'clasp'],
-        ['Apron','dress',.5,'flourish'],['ShoeR','shoes',.5,'shuffle'],['HandR','hand',.5,'wave'],
-        ['ShoeL','shoes',.5,'peek'],['ForeL','hand',.5,'highFive'],['ShoeR','shoes',.5,'toe']];
+        ...['frillShake','spotlight','encoreBow','taDa','curtsy','flourish'].map(k=>['Apron','dress',.5,k]),
+        ['ShoeR','shoes',.5,'peek'],['Roots','hair',.28,'F1'],['Face','face',.74,'pout'],['ForeL','hand',.5,'ripple'],
+        ['Roots','hair',.28,'G1'],['IrisR','face',.5,'squint'],['HandR','hand',.5,'offer'],
+        ['Roots','hair',.28,'H1'],['Face','face',.74,'giggle'],['ForeL','hand',.5,'clasp'],
+        ['HandR','hand',.5,'wave'],['ForeL','hand',.5,'highFive']];
     const samples = { D1:1.32,D2:1.25,D3:1.09,D4:.91, E1:1.54,E2:1.51,E3:1.13,E4:1.22,
         F1:1.32,F2:1.34,F3:1.27,F4:1.19,G1:1.14,G2:1.4,G3:1.84,G4:1.39,
         H1:1.42,H2:1.57,H3:1.37,H4:1.39,
@@ -108,7 +107,7 @@ async function checkPetReactions(win, js) {
         }
         assert.fail('previous hand pose did not release');
     };
-    for (const [id, expected, yRatio = .5, accent] of [...boards, ...zones, ...repeat]) {
+    for (const [id, expected, yRatio = .5, accent] of [...boards, ['ShoeL','shoes',.5,'footFlick'], ...zones, ...repeat]) {
         // Use the visible rest mesh, not a hidden base palm while the
         // preceding click is still unwinding on a slow offscreen renderer.
         await waitForRelease();
@@ -147,7 +146,7 @@ async function checkPetReactions(win, js) {
                 assert.ok(value > .5, accent + ' missing native channel: ' + value);
                 if (expected === 'hair') await checkCrown(accent);
                 if (accent === 'B2') {
-                    assert.ok(await js('["PinchL","PinchR","BackStep"].every(k=>avatar.performanceRig.pose["ParamTouch"+k]===1)'));
+                    assert.ok(await js('["PinchL","PinchR"].every(k=>avatar.performanceRig.pose["ParamTouch"+k]===1) && !avatar.performanceRig.pose.ParamTouchStep'));
                 }
                 if (accent === 'B2' || accent === 'B3' || accent === 'B4') {
                     await js('avatar.startAudioDrivenSpeech()');
@@ -259,7 +258,7 @@ app.whenReady().then(async()=>{
         return new Response(fs.readFileSync(file),{headers:{'Content-Type':file.endsWith('.png')?'image/png':file.endsWith('.json')?'application/json':'application/octet-stream'}});
     });
     const petCheck = process.env.AILIS_R12_PET_REACTIONS === '1';
-    const offscreen=petCheck || waveCheck || maidCheck;
+    const offscreen=petCheck || waveCheck || maidCheck || speechCheck;
     const win=new BrowserWindow({show:false,width:petCheck?280:520,height:petCheck?380:780,webPreferences:{offscreen,preload:path.join(payload,'electron/preload.cjs'),backgroundThrottling:false}});
     if (offscreen) win.webContents.on('paint', () => {});
     win.webContents.on('console-message',(_event,...args)=>{let msg=args[0]?.message??args[1];if(msg&&/error|failed|Uncaught/i.test(msg))errors.push(String(msg).slice(0,500));});
@@ -268,6 +267,100 @@ app.whenReady().then(async()=>{
     for(let n=0;n<150&&!await js('window.avatar?.isModelLoaded && window.avatar.debug.frames>2');n++)await pause(150);
     assert.ok(await js('window.avatar?.isModelLoaded'),JSON.stringify({errors,assets:assetRequests.slice(-6)}));
     assert.equal(await js('window.avatar.kind'),'live2d');
+    if (speechCheck) {
+        win.webContents.setAudioMuted(true);
+        const wav=fs.readFileSync(path.join(__dirname,'fixtures/asr-install/chinese-instruction.wav'));
+        const frames=await win.webContents.executeJavaScript(`(async()=>{
+            const a=window.avatar, p=window.audioPlayer, frames=[], write=a.writeFrame;
+            p.getPlaybackRate=()=>.9;
+            a.writeFrame=function(now) {
+                write.call(this,now);
+                if (this.isSpeaking && this.readAudioMouth?.()!=null)
+                    frames.push([p.audioElement.currentTime,this.core._model.parameters.values[this.parameters.get('ParamMouthOpenY')]]);
+            };
+            await p.playSpeech({audioBase64:'${wav.toString('base64')}',mimeType:'audio/wav',displayText:''});
+            a.writeFrame=write;
+            if (a.isSpeaking || a.readAudioMouth || a.externalLipSyncValue) throw Error('stale mouth');
+            return frames;
+        })()`,true);
+        // Compare the drawn Cubism parameter with independent 30 ms PCM windows.
+        const rate=wav.readUInt32LE(24), start=wav.indexOf('data')+8;
+        const pcm=new Int16Array(wav.buffer,wav.byteOffset+start,(wav.length-start)/2);
+        function error(ms) {
+            let sum=0;
+            for(const [seconds,level] of frames) {
+                const center=Math.round((seconds+ms/1000)*rate), radius=Math.round(rate*.015);
+                let energy=0;
+                for(let j=center-radius;j<center+radius;j++) energy+=((pcm[j]||0)/32768)**2;
+                const rms=Math.sqrt(energy/(2*radius));
+                sum+=(level-(rms<=.006?0:Math.min(1,rms*6.4)))**2;
+            }
+            return sum/frames.length;
+        }
+        const offset=Array.from({length:41},(_,i)=>5*(i-20)).sort((a,b)=>error(a)-error(b))[0];
+        console.log('R12_SPEECH_SYNC',JSON.stringify({frames:frames.length,offsetMs:offset,rmse:Math.sqrt(error(0))}));
+        assert.ok(frames.length>30 && frames.some(([,v])=>v>.2) && frames.some(([,v])=>v===0));
+        assert.ok(Math.abs(offset)<=15 && error(0)<error(-70));
+        win.destroy();app.exit(0);return;
+    }
+    if (process.env.AILIS_R12_TAP_SHUFFLE === '1') {
+        const {tapCycles} = await import('../src/character/r12-pet-performance.js');
+        for (const [zone, stories] of Object.entries(tapCycles)) {
+            const expected = stories.map(([beat]) => beat.accent ?? beat.motion);
+            const rounds = await js(`(()=>{
+                const actor = avatar.petPerformance;
+                return Array.from({length:3}, (_, round) => Array.from({length:${stories.length}}, (_, i) => {
+                    if (!actor.tap('${zone}', i % 2 ? 'L' : 'R')) throw Error('Missed tap: ${zone}');
+                    const [beat] = actor.active.beats;
+                    if (round !== 1) actor.cancel();
+                    return beat.accent ?? beat.motion;
+                }));
+            })()`);
+            for (const [i, round] of rounds.entries()) {
+                assert.deepEqual(new Set(round), new Set(expected), zone);
+                if (i) assert.notEqual(round[0], rounds[i-1].at(-1), zone);
+            }
+            console.log('R12_SHUFFLE_PASS', zone, JSON.stringify(rounds));
+        }
+        win.destroy();app.exit(0);return;
+    }
+    // Screenshot probes target named poses. Keep only their touch draws deterministic.
+    if (maidCheck || petCheck) await js('avatar.petPerformance.tapRandom = () => 0; true');
+    if(contactCheck){
+        const {catalog}=await import('../src/character/r12-catalog.js');
+        const ids=catalog(await js('avatar.definition.FileReferences')).filter(i=>i.group!=='旧版对照').map(i=>i.id);
+        const result={frames:0,lifts:0,takes:0,faults:[]};
+        for(let i=0;i<ids.length;i+=30){
+            const part=await js('('+measureShoeContacts.toString()+')('+JSON.stringify(ids.slice(i,i+30))+')');
+            for(const name of ['frames','lifts','takes'])result[name]+=part[name];
+            result.faults.push(...part.faults);
+            console.log('R12_CONTACT_BATCH',i+1,i+30,part.frames);
+        }
+        console.log('R12_FOOT_CONTACT',result);
+        assert.ok(result.frames>1000 && result.lifts>0);
+        assert.deepEqual(result.faults,[]);
+        win.destroy();app.exit(0);return;
+    }
+    if (process.env.AILIS_R12_CONTINUITY==='1') {
+        const frames=await js('('+checkContinuity.toString()+')()');
+        const evidence=process.env.AILIS_R12_CONTINUITY_DIR;
+        if(evidence) {
+            fs.mkdirSync(evidence,{recursive:true});
+            for(const frame of frames) fs.writeFileSync(path.join(evidence,frame.name+'.png'), Buffer.from(frame.png,'base64'));
+        }
+        console.log('R12_CONTINUITY',frames.map(({png,...data})=>data));
+        assert.ok(frames.every(f=>!f.glError && f.finite));
+        for (const frame of frames.slice(0,-1)) assert.ok(frame.right, frame.name);
+        for (const name of ['heart','speaking','face','idle']) {
+            const frame=frames.find(f=>f.name===name);
+            assert.ok(frame.left && frame.hands===2 && frame.held,name);
+        }
+        assert.equal(frames.find(f=>f.name==='speaking').mouth,.61);
+        assert.equal(frames.find(f=>f.name==='idle').mouth,0);
+        assert.equal(frames.at(-1).hands,0);
+        assert.ok(!frames.at(-1).right && !frames.at(-1).left);
+        win.destroy();app.exit(0);return;
+    }
     if(maidCheck){
         await require('./r12-maid-smoke.cjs')({win,js,review:process.env.AILIS_R12_MAID_EVIDENCE,pause});
     }
@@ -398,12 +491,14 @@ app.whenReady().then(async()=>{
         bytes.write('data',36);bytes.writeUInt32LE(bytes.length-44,40);
         return {audioBase64:bytes.toString('base64'),mimeType:'audio/wav'};
       });
+      if(directing) assert.equal(await js("setAilisSpeechVoice({speechMode:'hosted'}).mode"), 'hosted');
       const actual=await win.webContents.executeJavaScript(`(async()=>{
         const a=window.avatar,c=window.chatSystem,apply=c.executeAvatarCue,rows=[],faces=[];
         c.executeAvatarCue=function(p,e){
           const result=apply.call(c,p,e);
           if(p.surface?.source==='r12-spoken-beat'){
-            const row={clip:a.performanceRig.name,playing:!c.audioPlayer.audioElement.paused};rows.push(row);
+            const audio=c.audioPlayer.audioElement;
+            const row={clip:a.performanceRig.name,playing:!audio.paused,rate:audio.playbackRate,preserve:audio.preservesPitch};rows.push(row);
             if(a.performanceRig.directed){
               const curves=a.performanceRig.directed.curves;
               row.palms=curves.filter(c=>/^ParamTouch(Drape|Open|Fist|Ink)[LR]$/.test(c.Id)&&c.samples.some(Boolean)).map(c=>c.Id).sort();
@@ -418,7 +513,7 @@ app.whenReady().then(async()=>{
       })()`,true);
       assert.deepEqual(requests,beats.map(b=>b.text));
       assert.deepEqual(actual,{rows:beats.map((b,i)=>({
-        clip:b.performance?'Listen':b.motion,playing:true,face:b.emotion,
+        clip:b.performance?'Listen':b.motion,playing:true,rate:directing ? .9 : 1,preserve:true,face:b.emotion,
         // touchCheek paints the supporting hand as well. The studio FarewellWave
         // owns just the right hand; unregistered combinations still use the composer.
         ...(b.performance?{palms:joined?['ParamTouchInkL','ParamTouchInkR']:
@@ -427,6 +522,7 @@ app.whenReady().then(async()=>{
       })),ended:true});
       assert.deepEqual(relay,beats.map(b=>b.performance??b.motion));
       if(directing){
+        assert.equal(await js("setAilisSpeechVoice({speechMode:'server'}).mode"), 'server');
         const {takes}=await import('../src/character/r12-intent-poses.js');
         beats.splice(0,beats.length,...Array.from({length:2},()=>({
           text:'真是个好消息！',emotion:'happy',motion:'none',intensity:.78,intent:'兴奋庆祝'
@@ -453,6 +549,7 @@ app.whenReady().then(async()=>{
         })()`,true);
         assert.deepEqual(requests.slice(startIndex),beats.map(b=>b.text));
         assert.equal(performed.length,2);
+        assert.equal(await js("audioPlayer.audioElement.playbackRate"), 1);
         assert.deepEqual(relay.slice(startIndex),performed);
         assert.notDeepEqual(performed[0],performed[1]);
         if(maid)assert.equal(directedIds.length,2);
@@ -688,6 +785,50 @@ async function exerciseWaveStop(){
         a.writeFrame=write;
     }
 }
+async function checkContinuity(){
+    const a=window.avatar, r=a.performanceRig, frames=[], write=a.writeFrame.bind(a);
+    let now=r.last;
+    a.app.ticker.stop();
+    a.writeFrame=()=>write(now);
+    const cue=async(performance,emotion='happy')=>{
+        a.applyPersonaSurfacePayload({surface:{source:'r12-spoken-beat',emotion,performance}},
+            {allowExpressiveMotion:true});
+        await a.facePending;
+    };
+    const sample=(name,count)=>{
+        // Cubism emits the model update on render, not on every queued tick.
+        for(let i=1;i<count;i++) write(now+=1000/30);
+        now+=1000/30;
+        a.model.update(1000/30);
+        a.app.renderer.render(a.app.stage);
+        frames.push({name, clip:r.name, time:r.t, left:r.pose.ParamTouchInkL||0,right:r.pose.ParamTouchInkR||0,
+            hands:[...a.waveHeart.hands.values()].filter(Boolean).length,
+            held:!!r.gesture?.arms.R?.settled, mouth:a.debug.mouth,
+            finite:Object.values(r.pose).every(Number.isFinite), glError:a.app.renderer.gl.getError(),
+            png:a.app.canvas.toDataURL().split(',')[1]});
+    };
+    a.startAudioDrivenSpeech();
+    await cue({rightHand:'招手'});
+    sample('wave',68);
+    await cue({hands:'比心'});
+    sample('bridge',10);
+    sample('join',27);
+    sample('heart',60);
+    a.setLipSyncValue(.61);
+    sample('speaking',60);
+    await cue(undefined,'shy');
+    sample('face',26);
+    a.applyPersonaSurfacePayload({surface:{source:'r12-spoken-end'}});
+    a.finishAvatarSpeech();
+    sample('idle',154);
+    await cue({rightHand:'托腮'});
+    sample('change',10);
+    sample('cheek',94);
+    a.finishAvatarSpeech(true);
+    sample('cancel',90);
+    return frames;
+}
+
 async function exercisePair(take){
     const a=window.avatar,c=window.chatSystem,r=a.performanceRig,gl=a.app.renderer.gl;
     const write=a.writeFrame,draw=gl.drawArrays,frames={},seen=[],counts=[0,0],ink=[0,0];
@@ -731,6 +872,37 @@ async function exercisePair(take){
         if(a.petPerformance)a.petPerformance.nextIdle=nextIdle;
     }
 }
-setTimeout(()=>{console.error('R12 desktop smoke timeout',errors);app.exit(1);},(review?125000:45000)+
+// Optional offline pass: AILIS_R12_FOOT_CONTACT=1. Evaluate the actual Cubism
+// deformers and painted footwear, not a second copy of the curve-fit formula.
+function measureShoeContacts(ids){
+    const a=window.avatar, model=a.core._model, params=model.parameters, d=model.drawables;
+    const feet=['ShoeL','ShoeR'].map(name=>a.outfit.shoeAt(d.ids.indexOf(name)));
+    const result={frames:0,lifts:0,takes:0,faults:[]};
+    a.app.ticker.stop();
+    for(const id of ids){
+        const score=a.performanceRig.maid.take(id);
+        const moving=score.curves.some(c=>/^Param(Touch(Lift|Step|Skip|Hem)|Ankle[LR])$/.test(c.Id) &&
+            c.samples.some(Boolean));
+        if(!moving&&!score.curves.some(c=>/^Param(TouchDip|Knee[LR])$/.test(c.Id) && c.samples.some(Boolean)))continue;
+        const tracks=score.curves.map(c=>[a.parameters.get(c.Id),c.samples]).filter(([j])=>j!==undefined);
+        const planted=id.startsWith('touch-dress-')||['legs-换重心','legs-并膝','legs-屈膝'].includes(id);
+        result.takes++;
+        for(let i=0;i<Math.round(score.seconds*60);i+=moving||planted?2:10){
+            params.values.set(params.defaultValues);
+            for(const [j,samples] of tracks)
+                params.values[j]=Math.max(params.minimumValues[j],Math.min(params.maximumValues[j],samples[i]));
+            model.update();
+            const heights=feet.map(foot=>Math.min(...foot.pose().contacts.map(pt=>1247+pt.y*2560-pt.depth)));
+            result.frames++;
+            if(Math.max(...heights)>30)result.lifts++;
+            if(!heights.every(Number.isFinite) || Math.min(...heights)>12 || Math.max(...heights)>(planted?12:115)){
+                result.faults.push({id,frame:i,heights});
+                break;
+            }
+        }
+    }
+    return result;
+}
+setTimeout(()=>{console.error('R12 desktop smoke timeout',errors);app.exit(1);},(contactCheck?300000:review?125000:45000)+
     (waveCheck?40000:0)+
     (process.env.AILIS_R12_PET_REACTIONS==='1'?250000:0)+(process.env.AILIS_R12_FULL_IDLE==='1'?90000:0)).unref();

@@ -290,6 +290,7 @@ export async function attachWaveHeart(avatar,url){
     // A forced redraw can follow cancellation without a new Cubism update.
     // Use the same score and phase as the last model/mesh evaluation.
     const arm={directed:null,t:0};
+    const painted={L:null,R:null};
     let face=null,active=null;
     const detachFace=attachFaceMeshes(core,()=>face);
     app.canvas.addEventListener('webglcontextlost',lost);
@@ -320,7 +321,11 @@ export async function attachWaveHeart(avatar,url){
             const current=rig.outgoing??rig;
             arm.directed=current.directed;
             arm.t=current.t;
-            active=rig.outgoing?.directed.illustrated ?? incoming;
+            for (const side of ['L','R']) {
+                const layer=rig.gesture?.arms[side];
+                painted[side]=layer && {directed:layer.directed,t:layer.t,wrist:layer.wrist};
+            }
+            active=(painted.L ?? painted.R)?.directed.illustrated ?? rig.outgoing?.directed.illustrated ?? incoming;
             face=incoming?.expression ? incoming.expression(rig,avatar) :
                 incoming && paintFace(avatar,incoming.take,incoming.beat);
         },
@@ -373,12 +378,13 @@ export async function attachWaveHeart(avatar,url){
                     return;
                 }
             }else{
-                const data=motion(arm,d,ids,part==='L');
+                const source=painted[part] ?? arm;
+                const data=motion(source,d,ids,part==='L');
                 const base=part==='L'?ids.ApproachFingers:ids.RaisedHandR;
-                const texture=(data.entry || active.nativePalms) && this.getBindedTextures?.().getValue(m.getDrawableTextureIndex(base));
+                const texture=(data.entry || source.directed.illustrated?.nativePalms) && this.getBindedTextures?.().getValue(m.getDrawableTextureIndex(base));
                 const tri=tessellate(data);
                 hands.set(i,tri);
-                brush.draw(this,this.getModelColorWithOpacity(1).a,tri,0,!!arm.directed?.illustrated,data.entry,texture,null,data);
+                brush.draw(this,this.getModelColorWithOpacity(1).a,tri,0,!!source.directed.illustrated,data.entry,texture,null,data);
                 avatar.outfit?.cuff?.(part,[data.x,data.y],data.elbow);
                 return;
             }

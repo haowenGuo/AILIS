@@ -29,7 +29,6 @@ window.addEventListener('DOMContentLoaded', async () => {
         variant: 'pet',
         avatarBoundsProvider: () => avatar.getAvatarHitTestBounds?.()
     });
-    const audioPlayer = new TTSAudioPlayer(avatar);
     let chatService = createChatService(initialPreferences);
     const buildSpeechProvider = (speechMode = null, nativeVoiceId = activeNativeVoiceId) => createSpeechProvider({
         enableTTS: true,
@@ -37,6 +36,9 @@ window.addEventListener('DOMContentLoaded', async () => {
         nativeVoiceId
     });
     let speechProvider = buildSpeechProvider(initialPreferences.speechMode);
+    const audioPlayer = new TTSAudioPlayer(avatar, {
+        getPlaybackRate: () => speechProvider.mode === 'hosted' ? 0.9 : 1
+    });
     const chatSystem = new ChatTTSSystem(avatar, audioPlayer, chatService, {
         speechProvider,
         chunkedTtsEnabled: initialPreferences.chunkedTtsEnabled

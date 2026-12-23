@@ -160,7 +160,7 @@ function elbowStops(outgoing,next,start,end) {
 
 // C/S encode a rotation; K/T are the depth correction along that axis.
 // Interpolating these four numbers directly collapses the palm during turns.
-function mixArmAxes(from,to,incoming,weight,transfer=false) {
+export function mixArmAxes(from,to,incoming,weight,transfer=false,turnOffset) {
     const turn={};
     for(const side of ['L','R'])for(const limb of ['U','F','H']){
         const base='ParamArc'+limb;
@@ -183,7 +183,7 @@ function mixArmAxes(from,to,incoming,weight,transfer=false) {
         // Keep the palm on the same side of the angle wrap as its forearm.
         if(limb==='H' && side in turn)
             delta+=2*Math.PI*Math.round((turn[side]-delta)/(2*Math.PI));
-        const angle=a+weight*delta;
+        const angle=a+(turnOffset ? turnOffset(c,s,delta) : weight*delta);
         const x=Math.cos(angle),y=Math.sin(angle);
         if(limb!=='H'){
             const k=base+'K'+side,t=base+'T'+side;
@@ -332,7 +332,11 @@ export function releaseBoard({peak,seconds,folded,directed,contact,wrists,linked
         if(frame==null)return null;
         target=frame/60;
     }
-    const duration=Math.min(.48,Math.abs(target-time)*.7);
+    // Illustrated takes can have a long wrist path. Let the hand settle
+    // instead of compressing the whole path into a short touch release.
+    const distance=Math.abs(target-time);
+    const duration=illustrated ? Math.min(.82,distance) : Math.min(.48,distance*.7);
+    if(!duration)return null;
     const outgoing=curves.filter(c=>/^Param(Arc|Touch|ArmFront|StageBehind$)/.test(c.Id) ||
         (directed && c.Id==='ParamGatherHands') ||
         (folded && /^Param(Fold|Curl)[LR]$/.test(c.Id)));

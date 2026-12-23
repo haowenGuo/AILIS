@@ -79,8 +79,7 @@ function flutter(near){
 
 // Use the thumb/cloth calibration from the curtsy, but never do its bow or
 // cross step. One tentative pinch, a pause, then a smaller gather.
-export function gathering(){
-    const hem=[.8,0,1.09,.17,1.47,.58,1.73,.53,2.06,.21,2.4,.43,2.72,.33,3.12,0];
+export function gathering(hem=[.8,0,1.09,.17,1.47,.58,1.73,.53,2.06,.21,2.4,.43,2.72,.33,3.12,0]){
     const {L,R}=rig.B2;
     function pin(rows){
         const [lo,mid,hi]=rows.slice(4,7);

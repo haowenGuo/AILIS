@@ -107,12 +107,25 @@ export function plantedFoot(d,shoe,sock,left,style='classic',fit){
     const stocking=new Float32Array(8*24*2);
     const [toe,heel,depth]=fit?.contacts??(classic?[69,-31,46]:[53,-44,39]);
     const contacts=[{x:0,y:0,depth:0,width:92},{x:0,y:0,depth,width:49}];
+    // Weight every layer by the same model-space height, not by its own UVs.
+    // Keep the hip under the skirt fixed and the shoe rigid below the ankle.
+    const alongLeg=(y,shift)=>{
+        const top=(left?-1:1)*shift>0 ? 1260 : 1610;
+        return shift*smooth((1280-2560*y-top)/(2180-top));
+    };
     for(const [i,p] of points.entries()){
         vertices[5*i+2]=p.u;
         vertices[5*i+3]=p.v;
         vertices[5*i+4]=p.a;
     }
     return {indices,vertices,contacts,texture:fit?style:classic?'classic':'trims',
+        stride(raw,out){
+            const shift=(this.travel?.()??0)/2560;
+            if(!shift)return raw;
+            if(out!==raw)out.set(raw);
+            for(let i=0;i<out.length;i+=2)out[i]+=alongLeg(out[i+1],shift);
+            return out;
+        },
         // Stop the old stocking inside the new ankle. Its original
         // black shoe edging must stay fully hidden even at full lift.
         tuck(raw){
@@ -130,9 +143,10 @@ export function plantedFoot(d,shoe,sock,left,style='classic',fit){
                     stocking[row*16+i]=start+(end-start)*t*.38;
                 }
             }
-            return stocking;
+            return this.stride(stocking,stocking);
         },
         pose(){
+            const shift=(this.travel?.()??0)/2560;
             const v=d.vertexPositions[shoe],leg=d.vertexPositions[sock];
             const cx=(v[208]+v[222])/2,cy=(v[209]+v[223])/2;
             const ex=(v[14]-v[0])/139,ey=(v[15]-v[1])/139;
@@ -150,12 +164,13 @@ export function plantedFoot(d,shoe,sock,left,style='classic',fit){
                     x=sx+(x-sx)*p.ankle;
                     y=sy+(y-sy)*p.ankle;
                 }
+                if(shift)x+=alongLeg(y,shift);
                 vertices[i*5]=x;
                 vertices[i*5+1]=y;
             }
             for(const contact of contacts){
                 const offset=(left?-1:1)*(contact.depth?heel:toe);
-                contact.x=cx+ex*offset-dx*contact.depth;
+                contact.x=cx+ex*offset-dx*contact.depth+shift;
                 contact.y=cy+ey*offset-dy*contact.depth;
             }
             return this;

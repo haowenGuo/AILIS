@@ -2,7 +2,7 @@ import { CONFIG } from './config.js';
 
 const TWO_PI = Math.PI * 2;
 
-function base64ToBlobUrl(base64Audio, mimeType) {
+function base64ToBlob(base64Audio, mimeType) {
     const binaryString = window.atob(base64Audio);
     const bytes = new Uint8Array(binaryString.length);
 
@@ -10,7 +10,7 @@ function base64ToBlobUrl(base64Audio, mimeType) {
         bytes[index] = binaryString.charCodeAt(index);
     }
 
-    return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+    return new Blob([bytes], { type: mimeType });
 }
 
 
@@ -65,8 +65,9 @@ export function mapAudioEnvelopeToMouthValue(envelope, articulationPulse = 1) {
 
 
 export class TTSAudioPlayer {
-    constructor(vrmSystem) {
+    constructor(vrmSystem, { getPlaybackRate = () => 1 } = {}) {
         this.vrmSystem = vrmSystem;
+        this.getPlaybackRate = getPlaybackRate;
 
         this.audioElement = new Audio();
         this.audioElement.preload = 'auto';
@@ -116,17 +117,18 @@ export class TTSAudioPlayer {
         const safeAlignment = getSafeAlignment(alignment, displayText);
         let visibleCharCount = 0;
 
-        if (audioBlob instanceof Blob) {
-            this.currentObjectUrl = URL.createObjectURL(audioBlob);
-        } else if (audioBase64) {
-            this.currentObjectUrl = base64ToBlobUrl(audioBase64, mimeType);
-        } else {
+        if (!(audioBlob instanceof Blob) && !audioBase64) {
             throw new Error('缺少可播放的音频数据');
         }
+        const blob = audioBlob instanceof Blob ? audioBlob : base64ToBlob(audioBase64, mimeType);
+        this.currentObjectUrl = URL.createObjectURL(blob);
 
+        this.audioElement.defaultPlaybackRate = this.getPlaybackRate();
+        this.audioElement.preservesPitch = true;
         this.audioElement.src = this.currentObjectUrl;
         this.audioElement.currentTime = 0;
         this.audioElement.load();
+        this.audioElement.playbackRate = this.audioElement.defaultPlaybackRate;
 
         if (!safeAlignment && onTextProgress) {
             onTextProgress(displayText);
@@ -134,6 +136,19 @@ export class TTSAudioPlayer {
 
         return new Promise((resolve, reject) => {
             let settled = false;
+            let mouthTrack = null;
+            // Decode this utterance alongside native playback. Long recordings
+            // stay on the live analyser to bound the extra decoded buffer.
+            const context = this.audioContext;
+            if (this.analyserNode && context?.decodeAudioData && this.vrmSystem.createAudioLipSyncTrack &&
+                blob.size <= 4 * 1024 * 1024) {
+                void blob.arrayBuffer().then(bytes => settled ? null : context.decodeAudioData(bytes))
+                    .then(buffer => {
+                        if (!settled && buffer && isCurrent())
+                            mouthTrack = this.vrmSystem.createAudioLipSyncTrack(buffer);
+                    })
+                    .catch(() => { /* Unsupported codec: keep the live analyser. */ });
+            }
             const cleanupListeners = () => {
                 this.audioElement.onended = null;
                 this.audioElement.onerror = null;
@@ -183,17 +198,24 @@ export class TTSAudioPlayer {
                         return;
                     }
                     if (this.analyserNode) {
-                        this.vrmSystem.startAudioDrivenSpeech();
+                        this.vrmSystem.startAudioDrivenSpeech(() => {
+                            const media = this.audioElement;
+                            if (settled || media.paused || media.ended || media.seeking) return 0;
+                            // currentTime already accounts for the selected playback rate.
+                            return mouthTrack ? mouthTrack(media.currentTime) : null;
+                        });
                     } else {
                         this.vrmSystem.startFallbackSpeech();
                     }
                     if (onPlaybackStart) {
-                        onPlaybackStart();
+                        // Gestures use elapsed seconds; subtitle alignment stays on media time.
+                        onPlaybackStart(this.audioElement.duration / this.audioElement.playbackRate);
                     }
 
                     const syncFrame = () => {
+                        if (settled || (mouthTrack && !(safeAlignment && onTextProgress))) return;
                         this.syncRafId = window.requestAnimationFrame(syncFrame);
-                        this.updateLipSyncFromAudio();
+                        if (!mouthTrack) this.updateLipSyncFromAudio();
 
                         if (safeAlignment && onTextProgress) {
                             visibleCharCount = this.findVisibleCharCount(
@@ -280,6 +302,14 @@ export class TTSAudioPlayer {
         }
 
         const rms = Math.sqrt(totalSquares / this.timeDomainData.length);
+        if (this.vrmSystem.updateAudioLipSync) {
+            // Use the real audio clock, not a synthetic syllable pulse or frame count.
+            const now = this.audioContext.currentTime;
+            const elapsed = this.lastLipSyncAudioTime > 0 ? now - this.lastLipSyncAudioTime : 1 / 60;
+            this.lastLipSyncAudioTime = now;
+            this.vrmSystem.updateAudioLipSync(rms, elapsed);
+            return;
+        }
         const rawEnergy = clamp(
             (rms - CONFIG.AUDIO_LIP_SYNC_NOISE_FLOOR) * CONFIG.AUDIO_LIP_SYNC_GAIN,
             0,

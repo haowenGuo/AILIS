@@ -100,8 +100,42 @@ test('the real main-process drag handlers change position with a fixed canonical
         assert.equal(sent.length, padding ? 6 : 5, 'notify when edge clipping changes');
         moveTo(450, 300);
         assert.equal(sent.length, padding ? 7 : 5, 'restore the full viewport');
+        const before = positions;
+        // Electron 41 emits moves without modifiers, even while the left button is down.
+        const nativeMove = () => context.onPetDragMouse(null, { type: 'mouseMove' });
+        cursor.x += 15;
+        nativeMove();
+        assert.equal(context.petWindowLayout.baseBounds.x, 465, 'native moves need no renderer message');
+        calls.get('ailis:drag-pet-window')(event);
+        assert.equal(positions, before + 1, 'renderer fallback must not repeat the same movement');
+        cursor.x += 6;
+        context.onPetDragMouse(null, { type: 'mouseUp', button: 'left' });
+        assert.equal(context.petWindowLayout.baseBounds.x, 471);
+        assert.equal(context.petDragState, null);
+        cursor.x += 21;
+        nativeMove();
+        calls.get('ailis:drag-pet-window')(event);
+        calls.get('ailis:end-drag-pet-window')(event);
+        calls.get('ailis:begin-drag-pet-window')(event);
+        cursor.x += 2;
+        nativeMove();
+        assert.equal(positions, before + 2, 'no movement after release or before drag threshold');
         calls.get('ailis:end-drag-pet-window')(event);
     }
+});
+
+test('one display lookup per drag layout, including crossing into a negative-origin display', () => {
+    let queries = 0;
+    const left = { workArea: { x: -1280, y: 0, width: 1280, height: 720 } };
+    const desktop = createAILISDesktopPlatformAdapter({ screen: {
+        getDisplayMatching: ({ x }) => { queries++; return x < 0 ? left : display; }
+    } });
+    for (const x of [100, -310, -1450]) {
+        const layout = desktop.getExpandedWindowLayout({ baseBounds: { x, y: 700, width: 216, height: 288 } });
+        assert.equal(layout.baseBounds.x, Math.max(-1280, x));
+        assert.equal(layout.baseBounds.y, x < 0 ? 432 : 700);
+    }
+    assert.equal(queries, 3);
 });
 
 test('bubbles use visible space without covering the avatar at any screen edge', () => {

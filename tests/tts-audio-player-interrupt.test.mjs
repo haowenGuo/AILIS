@@ -4,6 +4,70 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 import { mapAudioEnvelopeToMouthValue, TTSAudioPlayer } from '../src/tts-audio-player.js';
+import { Live2DModelSystem } from '../src/character/live2d-model-system.js';
+
+test('R12 audio track centers attacks and releases, skips silence and follows media seeks', () => {
+    const actor = new Live2DModelSystem();
+    actor.lipSyncSettings = { gain: 6.4, smoothingSeconds: .042, noiseFloor: .006 };
+    const samples = new Float32Array(16000).fill(.002);
+    samples.fill(.1, 1600, 4800);
+    samples.fill(.05, 6400, 11200);
+    const track = actor.createAudioLipSyncTrack({ numberOfChannels: 1, sampleRate: 16000,
+        length: samples.length, duration: 1, getChannelData: () => samples });
+    for (const [time, expected] of [[0,0],[.1,.32],[.2,.64],[.3,.32],[.35,0],[.56,.32],
+        [.31,.18],[.2,.64],[.9,0],[1,0],[NaN,0]]) {
+        assert.ok(Math.abs(track(time) - expected) < .001, String(time));
+    }
+});
+
+test('R12 samples the playback cursor on the draw pass, then releases it on interruption', () => {
+    const actor = new Live2DModelSystem();
+    const values = [0];
+    actor.parameters = new Map([['ParamMouthOpenY', 0]]);
+    actor.core = { _model:{ parameters:{ values, minimumValues:[0], maximumValues:[1] } } };
+    let cursor = .7;
+    actor.startAudioDrivenSpeech(() => cursor);
+    actor.writeFrame(0);
+    assert.equal(values[0], .7);
+    cursor = .12;
+    actor.writeFrame(100);
+    assert.equal(values[0], .12);
+    actor.stopSpeaking();
+    actor.writeFrame(110);
+    assert.equal(values[0], 0);
+    assert.equal(actor.readAudioMouth, null);
+});
+
+test('Live2D follows audio energy rather than pulsing on a sustained vowel', () => {
+    const measure = (fps) => {
+        const actor = new Live2DModelSystem();
+        actor.lipSyncSettings = { gain: 6.4, smoothingSeconds: .07, noiseFloor: .006 };
+        const player = Object.create(TTSAudioPlayer.prototype);
+        player.vrmSystem = actor;
+        player.audioContext = { currentTime: 1 };
+        player.lastLipSyncAudioTime = 1;
+        player.timeDomainData = new Uint8Array(64);
+        let amplitude = 12;
+        player.analyserNode = { getByteTimeDomainData: data => data.fill(128 + amplitude) };
+        const samples = [];
+        actor.startAudioDrivenSpeech();
+        for (let i = 1; i <= fps; ++i) {
+            player.audioContext.currentTime = 1 + i / fps;
+            player.updateLipSyncFromAudio();
+            samples.push(actor.externalLipSyncValue);
+        }
+        assert.ok(samples.every((v, i) => i === 0 || v >= samples[i - 1]));
+        assert.ok(Math.abs(samples.at(-1) - .6) < .001);
+        amplitude = 0;
+        player.audioContext.currentTime += .1;
+        player.updateLipSyncFromAudio();
+        assert.ok(actor.externalLipSyncValue > .1 && actor.externalLipSyncValue < .2);
+        actor.stopSpeaking();
+        assert.equal(actor.externalLipSyncValue, 0);
+        return samples[fps / 10 - 1];
+    };
+    assert.ok(Math.abs(measure(30) - measure(60)) < 1e-6);
+});
 
 test('audio envelope mapping keeps speech visible without over-opening the mouth', () => {
     assert.equal(mapAudioEnvelopeToMouthValue(0), 0);
@@ -99,6 +163,7 @@ test('TTS audio player stop resolves pending playback promise', async () => {
 
     class FakeAudio {
         constructor() {
+            this.duration = 1.8;
             this.currentTime = 0;
             this.paused = true;
             this.preload = '';
@@ -159,16 +224,22 @@ test('TTS audio player stop resolves pending playback promise', async () => {
                 stopSpeakingCount += 1;
             },
             setLipSyncValue() {}
-        });
+        }, { getPlaybackRate: () => .9 });
 
+        let wallDuration;
         const playback = player.playSpeech({
+            onPlaybackStart: seconds => { wallDuration = seconds; },
             audioBase64: Buffer.from('fake-audio').toString('base64'),
             mimeType: 'audio/wav',
             displayText: '正在播放的语音',
             alignment: null
         });
 
-        await waitUntil(() => typeof player.activePlaybackStop === 'function');
+        await waitUntil(() => wallDuration != null);
+        assert.equal(wallDuration, 2);
+        assert.equal(player.audioElement.preservesPitch, true);
+        assert.equal(player.audioElement.playbackRate, .9);
+        assert.equal(player.audioElement.defaultPlaybackRate, .9);
         await player.stop();
         await withTimeout(playback);
 

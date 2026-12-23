@@ -6,6 +6,7 @@ import { touchRelease, petCurves } from '../src/character/r12-pet-poses.js';
 import { bendPaws, touchScores } from '../src/character/r12-touch-poses.js';
 import { installPetInteractions } from '../src/pet-interactions.js';
 import { encores } from '../src/character/r12-touch-encores.js';
+import { boards } from '../src/character/r12-touch-boards.js';
 import { cheekExit } from '../src/character/r12-cheek-arcs.js';
 
 const asset = file => JSON.parse(readFileSync(new URL('../Resources/AilisR12/' + file, import.meta.url)));
@@ -46,12 +47,14 @@ test('all 104 sequences finish inside real R12 tracks and release the expression
     assert.equal(petAccent('nuzzle', .64, 'ParamEyeLOpen', 1), 0);
 });
 
-test('each zone cycles independently; failed or busy taps never consume the next one', () => {
+test('interleaved zones exhaust independent bags without repeats across refills', () => {
     const { actor, avatar } = fixture();
     assert.equal(actor.tap('background'), false);
-    for (let step = 0; step < 21; step++) {
+    const seen = new Map(), last = new Map();
+    const original = Object.entries(tapCycles).map(([zone, stories]) => [zone, stories.slice()]);
+    for (let step = 0; step < 61; step++) {
         for (const [name, choices] of Object.entries(tapCycles)) {
-            const count = {hair:5,face:20,hand:20,clip:3,ribbon:3,dress:13,shoes:18}[name];
+            const count = {hair:5,face:20,hand:20,clip:3,ribbon:3,dress:10,shoes:16}[name];
             assert.equal(choices.length, count);
             assert.equal(new Set(choices).size, count);
             if (name !== 'hair') {
@@ -64,36 +67,71 @@ test('each zone cycles independently; failed or busy taps never consume the next
             avatar.busy = false;
             const side = step % 2 ? 'L' : 'R';
             assert.ok(actor.tap(name, side));
-            assert.equal(actor.active.beats, choices[step % count]);
+            const picked = actor.active.beats;
+            assert.notEqual(picked, last.get(name));
+            last.set(name, picked);
+            if (step % count === 0) seen.set(name, new Set());
+            const bag = seen.get(name);
+            assert.ok(choices.includes(picked) && !bag.has(picked));
+            bag.add(picked);
+            if (step % count === count - 1) assert.deepEqual(bag, new Set(choices));
             assert.equal(actor.active.side, side);
         }
     }
+    assert.deepEqual(Object.entries(tapCycles), original);
+});
+
+test('random draws select different stories, even during a reply, and failed starts consume nothing', () => {
+    const { actor, rig } = fixture();
+    const draws = [0, .999, 0, .999];
+    actor.tapRandom = () => draws.shift();
+    const play = rig.play;
+    rig.play = () => false;
+    assert.equal(actor.tap('hair'), false);
+    assert.equal(actor.unplayed.size, 0);
+    assert.equal(actor.lastTap.size, 0);
+    rig.play = play;
+    for (const key of ['H1','D1','G1']) {
+        assert.ok(actor.tap('hair'));
+        assert.equal(actor.active.beats[0].accent, key);
+    }
+});
+
+test('a finished reaction cannot repeat on refill even after touching another zone', () => {
+    const { actor } = fixture();
+    actor.tapRandom = () => .999;
+    for (const _ of tapCycles.hair) {
+        assert.ok(actor.tap('hair'));
+        actor.cancel();
+    }
+    actor.tapRandom = () => 0;
+    assert.ok(actor.tap('hand'));
+    assert.ok(actor.tap('hair'));
+    assert.equal(actor.active.beats, tapCycles.hair[1]);
 });
 
 test('crown taps keep the intended expressions after wrapping, including mid-gesture taps', () => {
     const { actor, avatar } = fixture();
-    for (const key of ['D1','E1','F1','G1','H1','D1','E1','F1','G1','H1','D1']) {
+    for (let i = 0; i < 11; i++) {
         assert.ok(actor.tap('hair', 'L'));
-        assert.equal(actor.active.beats[0].accent, key);
+        const key = actor.active.beats[0].accent;
         assert.equal(avatar.face, {D1:'shy',E1:'happy',F1:'victory',G1:'comforting',H1:'love'}[key]);
     }
 });
 
-test('five different reactions lead each main zone, with or without intermediate releases', () => {
-    for (const [slot, zone] of ['hair','face','hand','shoes'].entries()) {
+test('touches cover all reactions with or without intermediate releases', () => {
+    for (const [zone, choices] of Object.entries(tapCycles)) {
         for (const interrupt of [false,true]) {
             const {actor} = fixture();
             const seen = new Set();
-            for (const [i, group] of Array.from('DEFGH').entries()) {
+            for (const i of choices.keys()) {
                 const side = i % 2 ? 'R' : 'L';
                 assert.ok(actor.tap(zone, side));
-                const reaction = actor.active.beats[0].accent;
-                assert.equal(reaction, group + (slot + 1));
                 assert.equal(actor.active.side, side);
-                seen.add(reaction);
+                seen.add(actor.active.beats);
                 if (!interrupt) actor.cancel();
             }
-            assert.equal(seen.size,5);
+            assert.deepEqual(seen, new Set(choices));
         }
     }
 });
@@ -103,9 +141,11 @@ test('repeated touches prefer replies without dropping or replaying other gestur
     for (const [zone, rows] of Object.entries(encores)) {
         assert.equal(rows.length, 6);
         const seen = new Set();
+        const replies = new Set([...boards.filter(b => b.zone === zone), ...rows].filter(b => b.reply).map(b => b.key));
         for (let i = 0; i < tapCycles[zone].length; i++) {
             assert.ok(actor.tap(zone, 'L'));
-            if (i === 1) assert.equal(actor.active.beats[0].accent, {hair:"E1", face:"E2", hand:"E3", shoes:"E4"}[zone] ?? rows.find(x => x.reply).key);
+            if (i > 0 && tapCycles[zone].some(story => !seen.has(story) && replies.has(story[0].accent)))
+                assert.ok(replies.has(actor.active.beats[0].accent));
             seen.add(actor.active.beats);
         }
         assert.deepEqual(seen, new Set(tapCycles[zone]));
@@ -277,7 +317,7 @@ test('idle respects the original loop, folded hands, press, cooldown and previou
     const first = actor.active.name;
     assert.equal(rig.owner, 'ambient');
     assert.ok(actor.tap('hand'));
-    assert.equal(actor.active.beats[0].accent, 'D3');
+    assert.ok(tapCycles.hand.includes(actor.active.beats));
     assert.equal(rig.owner, 'touch');
     actor.cancel();
     rig.clock += 49;

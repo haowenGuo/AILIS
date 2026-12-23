@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {catalog} from '../src/character/r12-catalog.js';
 import {createMaidScores} from '../src/character/r12-maid.js';
+import {releaseBoard} from '../src/character/r12-touch-boards.js';
+import {MaidPerformance} from '../src/character/live2d-model-system.js';
 import {compileStudio} from '../src/character/r12-studio.js';
 import {illustratedIds} from '../src/character/r12-illustrated.js';
 import {tapCycles} from '../src/character/r12-pet-performance.js';
@@ -21,7 +23,102 @@ const clips=new Map(Object.entries(refs.Motions).map(([name,[{File}]])=>{
 const items=catalog(refs);
 const active=items.filter(i=>i.group!=='旧版对照');
 
-test('desktop IDs, roles, mirroring and every curve agree with the approved review',()=>{
+function player() {
+    const rig=new MaidPerformance(clips);
+    rig.joined=true;
+    rig.maid=createMaidScores(clips,refs);
+    const play=id=>rig.play('Listen','cue',null,null,rig.maid.take(id));
+    const advance=(frames,check=()=>{},speaking=false)=>{
+        for(let i=0;i<frames;i++){
+            rig.step(rig.last+1000/30,(id,v)=>assert.ok(Number.isFinite(v),id),speaking);
+            check(rig.pose);
+        }
+    };
+    return {rig,play,advance};
+}
+
+test('a settled heart keeps both hands while the face, voice and living idle continue',()=>{
+    const {rig,play,advance}=player();
+    play('hands-比心');
+    advance(165,undefined,true);
+    assert.equal(rig.name,'Speak');
+    const wrists=()=>['L','R'].map(side=>rig.gesture.arms[side].wrist.point);
+    const original=wrists();
+    const held=pose=>{
+        assert.deepEqual(wrists(),original);
+        assert.equal(pose.ParamTouchInkL,9);
+        assert.equal(pose.ParamTouchInkR,9);
+        assert.equal(pose.ParamFoldL,0);
+        assert.equal(pose.ParamFoldR,0);
+    };
+    for(const id of ['hands-比心','face-shy','gaze-注视']){
+        play(id);
+        advance(24,held,true);
+    }
+    rig.play('Idle');
+    let minEye=1, minBreath=1, maxBreath=0;
+    advance(1520,pose=>{
+        held(pose);
+        minEye=Math.min(minEye,pose.ParamEyeLOpen);
+        minBreath=Math.min(minBreath,pose.ParamBreath);
+        maxBreath=Math.max(maxBreath,pose.ParamBreath);
+    });
+    assert.ok(minEye<.1 && maxBreath-minBreath>.8);
+    rig.play('Idle','idle',null,null,null,{interrupted:true});
+    advance(90);
+    assert.equal(rig.gesture,null);
+    assert.ok(!rig.pose.ParamTouchInkL && !rig.pose.ParamTouchInkR);
+});
+
+test('wave to heart carries the moving wrist, and a third cue can interrupt the bridge',()=>{
+    const {rig,play,advance}=player();
+    play('rightHand-招手');
+    advance(56);
+    const wave=rig.gesture.arms.R;
+    assert.ok(wave.speed[0]>0);
+    play('hands-比心');
+    const cut=rig.gesture.arms.R;
+    assert.deepEqual(cut.wrist.point,wave.wrist.point);
+    assert.deepEqual(cut.speed,wave.speed);
+    const raised=pose=>assert.equal(pose.ParamTouchInkR,9);
+    advance(8,raised);
+    play('rightHand-托腮');
+    assert.deepEqual(rig.gesture.arms.R.wrist.point,cut.wrist.point);
+    advance(175,raised);
+    assert.ok(!rig.gesture.arms.L);
+    assert.equal(rig.gesture.arms.R.wrist.from,'cup');
+    assert.equal(rig.gesture.arms.R.settled,true);
+});
+
+test('shortened entries cannot replay the discarded tail or freeze a transient gesture',()=>{
+    for(const id of ['rightHand-招手','clip-Yawn']){
+        const {rig,play,advance}=player();
+        play('hands-比心');
+        advance(160);
+        play(id);
+        let lowered=false;
+        advance(270,pose=>{
+            if (!pose.ParamTouchInkR) lowered=true;
+            if (lowered) assert.ok(!pose.ParamTouchInkR,'old stroke resurfaced: '+id);
+        });
+        assert.ok(lowered);
+        assert.equal(rig.gesture,null);
+    }
+});
+
+test('interrupting a painted heart gives both wrists time to return to rest',()=>{
+    const score=createMaidScores(clips,refs).take('hands-比心');
+    const exit=releaseBoard(score,score.curves,score.peak,0,null);
+    const pose={};
+    const check=(id,value)=>assert.ok(Number.isFinite(value),id);
+    assert.ok(exit);
+    assert.equal(exit(.5,pose,check),true);
+    assert.ok(Object.values(pose).some(v=>v!==0));
+    assert.equal(exit(.84,pose,check),false);
+    assert.ok(Object.values(pose).every(v=>v===0));
+});
+
+test('desktop and review compile the same takes with stable catalogue IDs',()=>{
     const maid=createMaidScores(clips,refs);
     const baseline=file('tests/fixtures/r12-maid-baseline.ndjson').trim().split(/\r?\n/).map(s=>JSON.parse(s).slice(0,2));
     assert.deepEqual(active.map(m=>[m.number,m.id]),baseline);
@@ -36,6 +133,15 @@ test('desktop IDs, roles, mirroring and every curve agree with the approved revi
         assert.equal(score.illustrated.id,n);
         assert.equal(score.seconds,expected.seconds);
         assert.deepEqual(score.curves,expected.curves,m.id);
+        const channels=new Map(score.curves.map(c=>[c.Id,c.samples]));
+        const at=(key,i)=>channels.get('ParamTouch'+key)?.[i]??0;
+        for(let i=0;i<=Math.round(score.seconds*60);i++){
+            if(at('Hem',i)>.001)
+                assert.ok(at('PinchL',i) && at('PinchR',i),m.id+' unattended skirt lift at '+i);
+            if(at('Skip',i)>0)assert.ok(!at('Lift',i),m.id+' lost support at '+i);
+            if(m.id==='legs-换重心'||m.id==='legs-并膝'||m.id==='legs-屈膝')
+                assert.ok(!at('Step',i)&&!at('Lift',i)&&!at('Skip',i),m.id+' moved a foot');
+        }
         const {story,side,beats,clip,face}=m.play;
         let actual;
         if(story) actual=maid.story(story,side);
@@ -60,6 +166,84 @@ test('desktop IDs, roles, mirroring and every curve agree with the approved revi
     }
     for (const pool of Object.values(tapCycles)) for (const story of pool)
         for(const side of ['L','R']) assert(maid.story(story,side));
+});
+
+test('all 27 original one-star takes have authored repairs in the actual desktop routes',()=>{
+    const rows=file('tests/fixtures/r12-maid-baseline.ndjson').trim().split(/\r?\n/).map(s=>JSON.parse(s));
+    const low=new Set(rows.filter(([,,rating])=>rating===1).map(([,id])=>id));
+    const maid=createMaidScores(clips,refs);
+    assert.equal(low.size,27);
+    for(const id of low){
+        const m=active.find(m=>m.id===id);
+        const {zone,story,side}=m.play;
+        if(story)assert.ok(tapCycles[zone].includes(story),id);
+        const s=maid.take(id),tracks=new Map(s.curves.map(c=>[c.Id.slice(5),c.samples]));
+        const n=Math.round(s.seconds*60);
+        const peaks=(key,threshold)=>tracks.get(key).filter((v,i,a)=>v>threshold && a[i-1]<=threshold).length;
+        if(zone==='dress'){
+            assert.equal(peaks('TouchHem',.36),id.includes('frillShake')?3:1,id);
+            if(id.endsWith('curtsy'))assert.equal(peaks('TouchDip',.7),1);
+        }else if(id.endsWith('doubleDip')){
+            assert.equal(peaks('TouchDip',.65),2);
+        }else if(zone==='shoes'||id==='intent-委婉拒绝-退后半步'){
+            const forward=side==='R'?'TouchLift':'TouchSkip';
+            const other=side==='R'?'TouchSkip':'TouchLift';
+            const action=story?.[0].accent??'retreat';
+            assert.equal(peaks(forward,.055),['tapRush','toe','retreat'].includes(action)?2:1,id);
+            assert.equal(peaks(other,.055),['tapRush','skate','shuffle'].includes(action)?1:0,id);
+            if(action==='retreat'){
+                const travel=tracks.get('TouchTravelL'),lift=tracks.get('TouchSkip');
+                assert.ok(travel.every((x,i)=>x+84*lift[i]<32),'heels overlap');
+            }
+            for(const key of ['TouchTravelL','TouchTravelR','TouchSkip','TouchLift']){
+                const samples=tracks.get(key);
+                assert.ok(samples[0]===0 && samples[n]===0,id);
+                assert.ok(samples.every(v=>Math.abs(v)<=128));
+            }
+        }else{
+            const paths=Object.values(s.illustrated.wrists);
+            assert.ok(paths.length,id);
+            for(const {points,shapes} of paths){
+                if(id.includes('boop'))assert.ok(points.some(([,x,y,,locked],i)=>
+                    locked===1 && shapes[i]==='point' && Math.abs(x)<26 && Math.abs(y)<5),id);
+                else if(id.endsWith('C3'))assert.ok(shapes.includes('pinky'));
+                else if(id.endsWith('C4'))assert.ok(!shapes.includes('paw') && !shapes.includes('fist'));
+                else assert.ok(points.some(([,x],i)=>x<-230 && shapes[i]==='wave'),id);
+            }
+        }
+    }
+    for(const m of active.filter(m=>['dress','shoes'].includes(m.play.zone))){
+        const published=tapCycles[m.play.zone].includes(m.play.story);
+        assert.equal(m.detail.includes('不在桌宠轮播中'),!published,m.id);
+    }
+});
+
+test('an interrupted skating step cannot offset the shoes in the following conversation',()=>{
+    for(const side of ['L','R']){
+        const {play,advance,rig}=player();
+        play('touch-shoes-skate-'+side);
+        advance(57);
+        const channel='ParamTouchTravel'+side;
+        assert.ok(Math.abs(rig.pose[channel])>60);
+        play('face-happy');
+        advance(60);
+        assert.ok(!rig.pose[channel]);
+    }
+});
+
+test('live improvised speech and studio use the same supported lift range',()=>{
+    for(const side of ['左','右']){
+        const {rig}=player();
+        assert.ok(rig.playDirected({legs:'抬脚',side,head:'低头'},.8,'shy'));
+        const peak=id=>Math.max(...(rig.petCurves.find(c=>c.Id===id)?.samples??[0]));
+        const left=peak('ParamTouchSkip'),right=peak('ParamTouchLift');
+        const height=200*left+340*right+400*right**2;
+        assert.ok(height>70 && height<105);
+        assert.equal(left>0,side==='左');
+        assert.equal(right>0,side==='右');
+        assert.ok(rig.playDirected({legs:'换重心',side},.8,'shy'));
+        assert.equal(peak('ParamTouchStep'),0);
+    }
 });
 
 test('unknown or conflicting cues cannot select a different catalog pose',()=>{

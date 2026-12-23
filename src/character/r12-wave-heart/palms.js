@@ -165,6 +165,12 @@ drawingsUV.point=nativePalm(474,98,165,[
     [103,58,103,24,105,19,109,21,114,31],[114,31,117,81,121,92],
     [121,92,133,95,136,100,140,119,134,138],[134,138,126,151,119,159,118,165]
 ]);
+// Show the opposite edge of a closed hand. Shorten the projecting digit
+// and bend the last joint back towards the other fingers for a pinky hook.
+drawingsUV.pinky=drawingsUV.point.slice().reverse().map(p=>{
+    const t=Math.max(0,(-p.y-44)/35);
+    return {...p,x:-p.x-7*t+11*t*t*t,y:p.y+6*t*t};
+});
 drawingsUV.offer=nativePalm(700,77,166,[
     [57,166,50,146,51,122,59,104,69,88,85,72],[85,72,90,73,89,82,77,106],
     [77,106,91,107,113,100,122,94,130,77,140,72],[140,72,139,88],

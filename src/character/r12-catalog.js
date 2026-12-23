@@ -1,7 +1,7 @@
 // The catalog contains actual R12 scores, never LLM completions or private dialogue.
 import { intentFaces, validPerformance, vocabulary, paintedHand } from '../../electron/r12-performance.mjs';
 import { takes } from './r12-intent-poses.js';
-import { tapCycles, tapLibrary, idleStories } from './r12-pet-performance.js';
+import { reviewCycles, tapCycles, tapLibrary, idleStories } from './r12-pet-performance.js';
 import { directionalBoard } from './r12-touch-boards.js';
 import { directionalTouches } from './r12-touch-poses.js';
 import scenes from './r12-directed-film.json' with {type:'json'};
@@ -74,11 +74,13 @@ export function catalog(refs){
         const key=beats[0].accent||beats[0].motion;
         const title=boardNames[key]||beats.map(b=>clips[b.motion]).join('、');
         const mirrored=beats.some(({accent:k})=>directionalBoard(k)||directionalTouches.has(k)||['highFive','wave','toe'].includes(k));
-        const active=tapCycles[zone].includes(beats);
+        // Group order determines the permanent take numbers and rating history.
+        const active=reviewCycles[zone].includes(beats);
+        const published=tapCycles[zone].includes(beats);
         for(const side of mirrored?['L','R']:['R']){
             const id='touch-'+zone+'-'+key;
             add(active?'点击互动':'旧版对照',zones[zone],mirrored?id+'-'+side:id,title,
-                beats.map(b=>faces[b.face]).join(' → ')+' · '+beats.reduce((t,b)=>t+b.until,0).toFixed(1)+' 秒'+(active?'':' · 不在桌宠轮播中'),
+                beats.map(b=>faces[b.face]).join(' → ')+' · '+beats.reduce((t,b)=>t+b.until,0).toFixed(1)+' 秒'+(published?'':' · 不在桌宠轮播中'),
                 {story:beats,zone,side,...(mirrored?{pair:id}:{})});
         }
     }

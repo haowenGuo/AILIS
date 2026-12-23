@@ -1330,8 +1330,7 @@ export class ChatTTSSystem {
                 synthesize: text => this.speechProvider.synthesizeSpokenBeat(text, { isCurrent }),
                 play: (audio, text, onPlaybackStart, current) => audio.play
                     ? audio.play({ displayText: text, onPlaybackStart, isCurrent: current })
-                    : this.audioPlayer.playSpeech({ ...audio, displayText: text, isCurrent: current,
-                        onPlaybackStart:()=>onPlaybackStart(this.audioPlayer.audioElement?.duration) }),
+                    : this.audioPlayer.playSpeech({ ...audio, displayText: text, isCurrent: current, onPlaybackStart }),
                 onBeat: (beat, i, armSpan, waveHeart) => {
                     if (i === 0) sequence = this.vrmSystem?.performanceRig?.maid?.sequence(beats, waveHeart);
                     this.executeAvatarCue(makeCue(beat, i, armSpan, waveHeart), element);
