@@ -17,6 +17,7 @@ import { GestureLayer } from './r12-gesture-layer.js';
 import { fitFootwork } from './r12-footwork.js';
 import { publishCompanionMouth } from '../companion-performance.js';
 import { createMouthTrack } from './speech-mouth-track.js';
+import { readLive2DResource } from './live2d-resource.js';
 export const LIVE2D_RUNTIME_HASHES = Object.freeze({
     core: '25ae938cb4fe282ce189b357bcc97e603d1e1f7ec78bf04150d401c23cdc792f',
     vendor: '5614646efe5fab218317c0adc8ea2c6fe979212ed08de693e46bccbb8bb0c845'
@@ -76,10 +77,7 @@ export function sampleLive2DExpression(expression, now) {
 }
 let vendorPromise;
 async function loadVerifiedScript(url, expectedHash) {
-    const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
-    if (!response.ok)
-        throw new Error(`Live2D runtime HTTP ${response.status}`);
-    const bytes = await response.arrayBuffer();
+    const bytes = await readLive2DResource(url, 'Live2D runtime', r => r.arrayBuffer());
     if (bytes.byteLength > 2 * 1024 * 1024)
         throw new Error('Live2D runtime exceeds prototype budget');
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
@@ -201,10 +199,7 @@ export class MaidPerformance {
             const longIdle=livingIdle && name==='Idle';
             if (file !== (longIdle ? 'LivingIdle.motion3.json' : name + '.motion3.json'))
                 throw Error('Missing interaction clip: ' + name);
-            const response = await fetch(new URL(file, modelUrl), { signal: AbortSignal.timeout(15000) });
-            if (!response.ok)
-                throw Error('Interaction clip HTTP ' + response.status);
-            const { Meta, Curves } = await response.json();
+            const { Meta, Curves } = await readLive2DResource(new URL(file, modelUrl), 'Interaction clip', r => r.json());
             const length = Meta.Duration * 60;
             const expected=longIdle?idleIds:bodyTracks.includes(name)?new Set([...ids,...bodyIds]):ids;
             if (Meta.Fps !== 60 || !Number.isInteger(length) || length < 1 ||
@@ -547,10 +542,7 @@ export class Live2DModelSystem {
         this.container.addEventListener('pointerleave', this.pointerLeave);
     }
     async loadModel() {
-        const response = await fetch(this.character.modelUrl, { signal: AbortSignal.timeout(15000) });
-        if (!response.ok)
-            throw new Error(`Live2D model HTTP ${response.status}`);
-        this.definition = await response.json();
+        this.definition = await readLive2DResource(this.character.modelUrl, 'Live2D model', r => r.json());
         this.lipSyncSettings = normalizeLive2DLipSync(this.definition.AilisLipSync);
         this.validateReferences(this.definition.FileReferences);
         const managedMotions = this.definition.AilisPerformance === 'silver-maid-05';
@@ -749,10 +741,7 @@ export class Live2DModelSystem {
         if (!entry)
             return false;
         if (!this.expressionCache.has(name)) {
-            const response = await fetch(new URL(entry.File, this.character.modelUrl), { signal: AbortSignal.timeout(10000) });
-            if (!response.ok)
-                throw new Error(`Live2D expression HTTP ${response.status}`);
-            const data = await response.json();
+            const data = await readLive2DResource(new URL(entry.File, this.character.modelUrl), 'Live2D expression', r => r.json(), 10000);
             if (!Array.isArray(data.Parameters) || data.Parameters.length > 512)
                 throw new Error('Invalid Live2D expression');
             if (data.Parameters.some(p => typeof p.Id !== 'string' || !Number.isFinite(p.Value)

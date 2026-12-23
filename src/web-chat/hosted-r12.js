@@ -1,6 +1,7 @@
 // Runs inside pet.html. The existing hosted chat service and desktop audio player share
 // their avatar contract; character switches construct another instance of this class.
 import { Live2DModelSystem } from '../character/live2d-model-system.js';
+import { readLive2DResource } from '../character/live2d-resource.js';
 import { connectMaid } from '../character/r12-maid.js';
 import { createPetHitTest } from '../character/r12-pet-hit.js';
 import { R12PetPerformance } from '../character/r12-pet-performance.js';
@@ -17,10 +18,8 @@ async function fetchPackedModel() {
     if (!globalThis.DecompressionStream || !crypto.subtle) return null;
     try {
         const url = new URL('./r12-' + digest.slice(0,12) + '.gz', import.meta.url);
-        const res = await fetch(url,{signal:AbortSignal.timeout(30000)});
-        if (!res.ok || !res.body) return null;
-        const stream = res.body.pipeThrough(new DecompressionStream('gzip'));
-        const bytes = await new Response(stream).arrayBuffer();
+        const bytes = await readLive2DResource(url, 'Packed R12', res =>
+            new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(), 30000);
         const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
         if (Array.from(hash,n=>n.toString(16).padStart(2,'0')).join('') !== digest) return null;
         return bytes;
