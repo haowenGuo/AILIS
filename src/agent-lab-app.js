@@ -405,7 +405,7 @@ function renderRoundDetail() {
 function renderApproval() {
     const pending = analysis?.pendingApproval;
     const visible = analysis?.runId === selectedRunId &&
-        (pending || analysis?.status === 'needs_approval');
+        (pending || (analysis?.summary?.status || analysis?.status) === 'needs_approval');
     elements.approvalBox.hidden = !visible;
     elements.approveBtn.disabled = busy || !visible || !pending || pending.dryRun;
     elements.denyBtn.disabled = busy || !visible || !pending;
@@ -424,10 +424,11 @@ function renderApproval() {
 }
 
 function runStatus(result) {
+    const status = analysis?.summary?.status || analysis?.status || result?.status;
     if (analysis?.pendingApproval?.dryRun) return '预演结束，未执行待确认操作。';
-    if (analysis?.pendingApproval || analysis?.status === 'needs_approval') return '请在总览中查看待审批操作。';
+    if (analysis?.pendingApproval || status === 'needs_approval') return '任务正在等待用户审批。请在总览中查看待审批操作。';
     if (analysis?.summary?.debugPaused) return '已暂停，可以点击下一轮继续。';
-    if (analysis?.status === 'cancelled') return '已结束，未执行待审批操作。';
+    if (status === 'cancelled') return '已结束，未执行待审批操作。';
     if (result?.ok === false) return result.displayText || result.result?.displayText || '运行状态：' + result.status;
     return result ? '任务运行完成。' : '分析已加载。';
 }
@@ -479,7 +480,7 @@ function renderAnalysis() {
     renderRuns();
 }
 
-async function refreshRuns({ silent = false, selectLatest = false } = {}) {
+async function refreshRuns({ silent = false } = {}) {
     if (!window.ailisDesktop?.agentLab?.listRuns) {
         setStatus('当前环境不支持 Electron Agent Lab IPC；请从桌面端打开。');
         renderAnalysis();
@@ -490,7 +491,7 @@ async function refreshRuns({ silent = false, selectLatest = false } = {}) {
     }
     const result = await window.ailisDesktop.agentLab.listRuns({ limit: 60 });
     runs = Array.isArray(result?.runs) ? result.runs : [];
-    const next = selectLatest ? runs[0]?.runId : selectedRunId || runs[0]?.runId;
+    const next = selectedRunId || runs[0]?.runId;
     renderRuns();
     if (next) {
         await loadAnalysis(next, { silent: true });
