@@ -117,9 +117,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - name: Read the package version for the release artifacts
-        id: package
-        run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + require('./package.json').version + '\n')"
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
@@ -220,7 +217,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ailis-v${{ steps.package.outputs.version }}-${{ matrix.target }}-${{ github.sha }}
+          name: ailis-v1.8.1-${{ matrix.target }}-${{ github.sha }}
           compression-level: 0
           retention-days: 7
           path: |
