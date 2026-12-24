@@ -1,0 +1,135 @@
+name: Native 1.8.1 end-user package smoke
+on:
+  push:
+    branches: [qa/v1.8.1-native-apps]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  user-install:
+    name: Real UI - ${{ matrix.target }}
+    if: github.repository == 'haowenGuo/AILIS'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: win32-x64
+          - os: ubuntu-22.04
+            target: linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch original packages from pinned native run and verify file hashes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.target }}
+          SOURCE: 917e5c95c0d9521b0850d980f073edf18404c8a9
+          RUN: '51549911464'
+        run: |
+          set -eu
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_sha)" = "$SOURCE"
+          for i in {1..60}; do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" --jq ".jobs[] | select(.name == \"Native package and offline acceptance - $TARGET\") | .conclusion // .status")
+            if [ "$status" = success ]; then break; fi
+            if [ "$status" != in_progress ] && [ "$status" != queued ]; then echo "$status"; exit 1; fi
+            sleep 20
+          done
+          test "$status" = success
+          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n "ailis-v1.8.1-$TARGET-$SOURCE" -D packages
+          mkdir -p proof
+          cd packages
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          const {TARGET,SOURCE,RUN}=process.env;
+          const manifest=JSON.parse(fs.readFileSync('AILIS-Release-1.8.1-'+TARGET+'.json'));
+          assert.equal(manifest.commit,SOURCE);
+          assert.equal(manifest.version,'1.8.1');
+          const files=manifest.artifacts.filter(a=>/\.(exe|deb|tar\.gz|AppImage)$/.test(a.file));
+          assert.equal(files.length,TARGET==='win32-x64'?2:3);
+          for(const file of files) {
+            assert.match(file.file,/^AILIS-[a-zA-Z0-9.-]+$/);
+            const hash=createHash('sha256');
+            for await(const buf of fs.createReadStream(file.file)) hash.update(buf);
+            assert.equal(hash.digest('hex'),file.sha256);
+            assert.equal(fs.statSync(file.file).size,file.bytes);
+            console.log(file.file,file.sha256);
+          }
+          fs.writeFileSync('../proof/verified.json',JSON.stringify({run:RUN,source:SOURCE,files},null,2));
+          JS
+      - name: Install Setup and run installed desktop and chat
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dest=Join-Path $env:RUNNER_TEMP 'NativeQA'
+          $proc=Start-Process -FilePath (Resolve-Path packages/AILIS-Setup-1.8.1-win-x64.exe).Path -ArgumentList '/S',"/D=$dest" -WindowStyle Hidden -PassThru -Wait
+          if ($proc.ExitCode) { throw 'Setup failed' }
+          $exe=Join-Path $dest 'AILIS.exe'
+          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike '1.8.1*') { throw 'Wrong installed version' }
+          node scripts/qa-release-ui.mjs setup $exe
+      - name: Uninstall and verify removal
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dest=Join-Path $env:RUNNER_TEMP 'NativeQA'
+          $proc=Start-Process -FilePath (Join-Path $dest 'Uninstall AILIS.exe') -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
+          Start-Sleep -Seconds 3
+          if ($proc.ExitCode -or (Test-Path (Join-Path $dest 'AILIS.exe'))) { throw 'Uninstall failed' }
+      - name: Run portable executable with a fresh profile
+        if: always() && runner.os == 'Windows' && hashFiles('proof/verified.json') != ''
+        shell: pwsh
+        run: |
+          node scripts/qa-release-ui.mjs portable (Resolve-Path packages/AILIS-Portable-1.8.1-win-x64.exe).Path
+      - name: Prepare Ubuntu virtual display and AppImage userspace dependency
+        if: runner.os == 'Linux'
+        id: display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libfuse2 xvfb xauth dbus-x11
+          df -h .
+      - name: Extract archive to a path containing Unicode and spaces and launch its executable
+        if: steps.display.outcome == 'success'
+        run: |
+          dir="$RUNNER_TEMP/桌宠 1.8.1"
+          mkdir -p "$dir"
+          tar xzf packages/AILIS-1.8.1-linux-x64.tar.gz -C "$dir"
+          exe=$(find "$dir" -name ailis -type f -executable -print -quit)
+          test -n "$exe"
+          xvfb-run -a -s '-screen 0 1920x1080x24 +extension GLX' dbus-run-session -- node scripts/qa-release-ui.mjs tar "$exe"
+      - name: Launch actual AppImage via FUSE
+        if: always() && steps.display.outcome == 'success'
+        run: |
+          image="$PWD/packages/AILIS-1.8.1-linux-x86_64.AppImage"
+          chmod +x "$image"
+          xvfb-run -a -s '-screen 0 1920x1080x24 +extension GLX' dbus-run-session -- node scripts/qa-release-ui.mjs appimage "$image"
+      - name: Install DEB, launch installed executable and uninstall
+        if: always() && steps.display.outcome == 'success'
+        run: |
+          deb=./packages/AILIS-1.8.1-linux-amd64.deb
+          package=$(dpkg-deb -f "$deb" Package)
+          test "$(dpkg-deb -f "$deb" Version)" = "1.8.1"
+          sudo apt-get install -y "$deb"
+          exe=$(command -v ailis)
+          xvfb-run -a -s '-screen 0 1920x1080x24 +extension GLX' dbus-run-session -- node scripts/qa-release-ui.mjs deb "$exe"
+          sudo apt-get remove -y "$package"
+          test ! -e "$exe"
+      - name: Require all recorded UI checks
+        shell: bash
+        run: |
+          node -e "for (const k of process.platform==='win32'?['setup','portable']:['tar','appimage','deb']) if (!require('./proof/'+k+'/result.json').ok) throw Error(k)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-ui-${{ matrix.target }}-${{ github.run_attempt }}
+          path: proof/
+          if-no-files-found: error
+          retention-days: 7

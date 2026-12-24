@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 
 const MODEL_ENV_PATTERNS = [
     /^AILIS_(?:AGENT_)?LLM_/i,
@@ -250,7 +251,8 @@ async function main() {
     }
 }
 
-main().catch((error) => {
+export {CdpClient, findFreePort, fetchJson};
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) main().catch((error) => {
     console.error(error?.stack || error);
     process.exitCode = 1;
 });
