@@ -255,14 +255,14 @@ const PROVIDER_CAPABILITY_TABLE = Object.freeze({
         label: 'Ollama Local Chat API',
         transport: 'ollama-api-chat',
         chat: true,
-        nativeToolCalling: false,
-        nativeToolCallingDefault: false,
+        nativeToolCalling: true,
+        nativeToolCallingDefault: true,
         jsonMode: true,
         jsonSchema: false,
         vision: 'model-dependent',
         longContext: 'model-dependent',
         lowLatency: 'model-dependent',
-        notes: '本地 Ollama 使用 /api/chat；API Key 留空。多模态能力取决于本地模型。'
+        notes: '本地 Ollama 使用 /api/chat；API Key 留空。工具调用和多模态能力取决于本地模型。'
     })
 });
 
@@ -498,7 +498,7 @@ function buildOllamaChatUrl(baseUrl) {
     return `${normalizedBaseUrl}/api/chat`;
 }
 
-function normalizeMessages(messages) {
+function normalizeMessages(messages, { keepEmptyToolResults = false } = {}) {
     if (!Array.isArray(messages)) {
         return [];
     }
@@ -514,7 +514,7 @@ function normalizeMessages(messages) {
                 role,
                 content,
                 toolCallId: normalizeString(message?.tool_call_id || message?.toolCallId),
-                name: normalizeString(message?.name),
+                name: normalizeString(message?.name || message?.tool_name),
                 providerMetadata: message?.providerMetadata || message?.provider_metadata || null,
                 ...(reasoningContent.present
                     ? { reasoning_content: reasoningContent.value }
@@ -526,7 +526,8 @@ function normalizeMessages(messages) {
                     : []
             };
         })
-        .filter((message) => hasMessageContent(message.content) || message.toolCalls.length);
+        .filter((message) => hasMessageContent(message.content) || message.toolCalls.length ||
+            (keepEmptyToolResults && message.role === 'tool'));
 }
 
 function normalizeMessageContent(content) {
@@ -631,6 +632,14 @@ async function httpFailure(response, trace) {
 function chatHttpFailure(settings, result) {
     const failure = { ok: false, code: result.code || 'provider_error', status: result.status,
         error: result.error, details: result.details };
+    // The managed relay wraps an upstream HTTP error in a 502. Refreshing a
+    // desktop session cannot repair credentials owned by that relay.
+    if (settings.provider === AILIS_CLOUD_PROVIDER &&
+        (result.status === 502 || result.status === 401) &&
+        /^AILIS Cloud 上游返回 HTTP 401[。.]?$/.test(result.error)) {
+        return { ...failure, code: 'cloud_upstream_auth', error:
+            'AILIS 服务器的上游模型鉴权失败（HTTP 401）。无需填写个人 API Key，请稍后重试或联系服务维护者。' };
+    }
     if (settings.provider !== AILIS_CLOUD_PROVIDER || !result.admission) return failure;
     const { quotaCode, quotaScope, retryAfter } = result.admission;
     const wait = retryAfter ? `请在 ${retryAfter} 秒后重试。` : '请稍后重试。';
@@ -1658,8 +1667,13 @@ async function callAilisCloud(settings, payload, messages) {
         payload,
         messages
     );
-    if (result.status === 401) {
-        const refreshed = await resolveAilisCloudSession(settings, payload, { forceRefresh: true });
+    if (result.status === 401 && result.code !== 'cloud_upstream_auth') {
+        // Concurrent requests can reject the same expired session. Join an
+        // in-flight refresh or use its replacement instead of rotating twice.
+        const key = normalizeBaseUrl(settings.baseUrl);
+        const refreshed = await resolveAilisCloudSession(settings, payload, {
+            forceRefresh: ailisCloudSessionCache.get(key)?.token === session.token
+        });
         if (!refreshed.ok) {
             return refreshed;
         }
@@ -1673,6 +1687,11 @@ async function callAilisCloud(settings, payload, messages) {
             payload,
             messages
         );
+        if (result.status === 401 && result.code !== 'cloud_upstream_auth') {
+            if (ailisCloudSessionCache.get(key)?.token === refreshed.token) ailisCloudSessionCache.delete(key);
+            return { ...result, code: 'cloud_session_rejected', error:
+                'AILIS 服务器未接受新会话（HTTP 401）。请稍后重试，无需填写个人 API Key。' };
+        }
     }
     // Only replay an explicit, pre-dispatch network refusal. Never replay a partial stream.
     const delay = result.retryAfter * 1000;
@@ -1694,8 +1713,17 @@ async function callAilisCloud(settings, payload, messages) {
     return result;
 }
 
+function ollamaFunction(call) {
+    const fn = call?.function ?? call;
+    const name = typeof fn?.name === 'string' ? fn.name.trim() : '';
+    const args = typeof fn?.arguments === 'string' ? safeJsonParse(fn.arguments) : fn?.arguments;
+    if (!name || !args || typeof args !== 'object' || Array.isArray(args)) return null;
+    return { name, arguments: args };
+}
+
 function convertMessagesForOllama(messages = [], payload = {}) {
     const out = [];
+    const names = new Map();
     if (shouldRequestJson(payload)) {
         out.push({
             role: 'system',
@@ -1703,16 +1731,23 @@ function convertMessagesForOllama(messages = [], payload = {}) {
         });
     }
     for (const message of messages) {
-        const role = message.role === 'assistant'
-            ? 'assistant'
-            : message.role === 'system' || message.role === 'developer'
-            ? 'system'
-            : 'user';
+        const role = message.role === 'developer' ? 'system' : message.role;
         const content = contentToText(message.content);
-        if (!content) {
-            continue;
+        if (role === 'assistant' && message.toolCalls.length) {
+            const calls = [];
+            for (const call of message.toolCalls) {
+                const fn = ollamaFunction(call);
+                if (!fn) return null;
+                if (call.id) names.set(call.id, fn.name);
+                calls.push({ type: 'function', function: fn });
+            }
+            out.push({ role, content, tool_calls: calls });
+        } else if (role === 'tool') {
+            const name = names.get(message.toolCallId) || message.name;
+            out.push({ role, content, ...(name ? { tool_name: name } : {}) });
+        } else if (content) {
+            out.push({ role, content });
         }
-        out.push({ role, content });
     }
     return out;
 }
@@ -1759,36 +1794,65 @@ async function callOllama(settings, payload, messages) {
         body.format = 'json';
     }
 
-    const result = await fetchJsonWithTimeout(
-        buildOllamaChatUrl(settings.baseUrl),
-        {
-            method: 'POST',
-            headers: buildJsonHeaders(),
-            body: JSON.stringify(body)
-        },
-        normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs),
-        payload.abortSignal || payload.signal || null
-    );
-
-    if (!result.ok) {
-        return {
-            ok: false,
-            code: result.code || 'provider_error',
-            status: result.status,
-            error: result.error,
-            details: result.details
-        };
+    if (!body.messages) return { ok: false, code: 'invalid_tool_history', error: '本地模型的历史工具参数无效。' };
+    const choice = resolveToolChoice(payload);
+    const target = choice?.name === 'required' ? '' : choice?.name;
+    // /api/chat has no tool_choice enforcement. Restrict the offered set and
+    // validate the whole reply before letting any call reach the executor.
+    const offered = normalizeToolSpecs(payload.tools).filter(tool =>
+        choice?.mode !== 'none' && (!target || tool.name === target));
+    let required = choice?.required === true;
+    if (required && !offered.length) {
+        return { ok: false, code: 'tool_unavailable', error: '本轮所需的工具不可用，未执行操作。' };
     }
-
-    const content = extractOllamaOutput(result.data);
-    if (!content) {
-        return {
-            ok: false,
-            code: 'empty_response',
-            error: '模型接口返回为空。'
-        };
+    if (offered.length) {
+        body.tools = offered.map(({ name, description, parameters }) =>
+            ({ type: 'function', function: { name, description, parameters } }));
     }
-    return buildProviderResult(settings, result.data, content, []);
+    const signal = payload.abortSignal || payload.signal || null;
+    const deadline = Date.now() + normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs);
+    for (let attempt = 0; ; attempt++) {
+        const result = await fetchJsonWithTimeout(buildOllamaChatUrl(settings.baseUrl), {
+            method: 'POST', headers: buildJsonHeaders(), body: JSON.stringify(body)
+        }, Math.max(1, deadline - Date.now()), signal);
+        const canRetry = attempt === 0 && body.tools?.length && !signal?.aborted && deadline > Date.now();
+        if (result.status === 400 && body.tools && /does not support tools/i.test(result.error || '')) {
+            // A chat-only model can still answer conversational turns. Never
+            // downgrade a required call or replay an in-progress tool exchange.
+            if (canRetry && !required && !body.messages.some(m => m.role === 'tool' || m.tool_calls)) {
+                delete body.tools;
+                body.messages.unshift({ role: 'system', content:
+                    'Tools are unavailable for this model. You can chat, but cannot inspect or operate the device. State that limitation if relevant.' });
+                continue;
+            }
+            return { ok: false, code: 'ollama_tools_unsupported', error:
+                '当前 Ollama 模型不支持工具调用。请切换到支持工具的模型再执行操作。' };
+        }
+        const raw = result.data?.message?.tool_calls ?? [];
+        const calls = Array.isArray(raw) ? raw.map(ollamaFunction) : [null];
+        const malformed = result.ok
+            ? calls.some(fn => !fn || !body.tools || !offered.some(tool => tool.name === fn.name)) ||
+                (calls.length > 0 && result.data.done_reason === 'length')
+            : /invalid tool call arguments/i.test(result.error || '');
+        const missing = result.ok && required && !calls.length;
+        if (malformed || missing) {
+            if (canRetry) {
+                required = true;
+                body.messages.unshift({ role: 'system', content:
+                    'No operation was executed. A native tool call is required. Use an offered function and a complete JSON object for its arguments. Never invent results.' });
+                continue;
+            }
+            return { ok: false, code: malformed ? 'invalid_tool_call' : 'tool_call_required',
+                error: malformed ? '本地模型返回的工具名称或参数无效，本次调用未执行。' : '本地模型没有调用所需工具，本次操作未执行。' };
+        }
+        if (!result.ok) return { ...result, code: result.code || 'provider_error' };
+        const content = extractOllamaOutput(result.data);
+        if (!content && !calls.length) return { ok: false, code: 'empty_response', error: '模型接口返回为空。' };
+        const toolCalls = calls.map((fn, i) => normalizeToolCall({
+            ...fn, id: normalizeString(raw[i].id) || 'call_' + require('node:crypto').randomUUID(), provider: settings.provider
+        }));
+        return buildProviderResult(settings, result.data, content, toolCalls);
+    }
 }
 
 function convertMessagesForResponses(messages = []) {
@@ -2324,7 +2388,9 @@ async function callDesktopLlmProviderInternal(settings = {}, payload = {}) {
               input: payload.input
           })
         : null;
-    const messages = normalizeMessages(responseInputMessages || payload.messages);
+    const messages = normalizeMessages(responseInputMessages || payload.messages, {
+        keepEmptyToolResults: resolvedSettings.provider === OLLAMA_PROVIDER
+    });
     if (resolvedSettings.provider === AILIS_CLOUD_PROVIDER) {
         return callAilisCloud(resolvedSettings, payload, messages);
     }

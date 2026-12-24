@@ -177,6 +177,15 @@ export class TaskInteractionView {
             setMarkdownContent(message, toAssistantPayload((final || draft).text).display_text, this.resources.markdownOptions(run, { interactive: Boolean(final) }));
             if (!final && ['stopped', 'failed', 'unknown'].includes(run.status)) message.append(node('small', 'task-receipt', '未完成的输出'));
             fragment.append(message);
+            if (final && run.provider === 'ollama' && run.status === 'completed') {
+                const returned = tools.filter(item => item.status === 'completed').length;
+                const receipt = node('small', 'task-receipt', tools.length
+                    ? '工具已返回 ' + returned + '/' + tools.length + ' · ' +
+                        [...new Set(tools.map(item => item.tool))].slice(0, 3).join('、')
+                    : '仅模型回复 · 本轮没有工具执行记录');
+                receipt.title = '根据本轮实际调用记录生成。工具返回不代表任务已验证通过。';
+                fragment.append(receipt);
+            }
         }
         const files = run.items.filter(item => item.kind === 'file' &&
             !(item.visualizationHrefs?.length && item.hrefs?.every(href => item.visualizationHrefs.includes(href))));
