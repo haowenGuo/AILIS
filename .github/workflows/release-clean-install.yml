@@ -117,6 +117,9 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - name: Read the package version for the release artifacts
+        id: package
+        run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + require('./package.json').version + '\n')"
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
@@ -176,6 +179,12 @@ jobs:
           tests/r12-live-director.test.mjs
           tests/r12-performance-composer.test.mjs
           tests/r12-spoken-beats.test.mjs
+          tests/r12-maid.test.mjs
+          tests/r12-pet-performance.test.mjs
+          tests/r12-footing.test.mjs
+          tests/r12-touch-boards.test.mjs
+          tests/r12-live2d-resource.test.mjs
+          tests/tts-audio-player-interrupt.test.mjs
       - name: Fresh-profile system-only-PATH source execution
         id: cold
         run: node scripts/test-clean-runtime.mjs --output release/evidence/${{ matrix.target }}/source-cold-runtime.json
@@ -193,6 +202,10 @@ jobs:
         run: node scripts/build-native-release.mjs
       - name: Load bundled R12 from packaged pages with external network disabled
         run: node scripts/test-packaged-r12.mjs
+      - name: Verify shuffled touch reactions and uninterrupted dress gestures in the packaged renderer
+        env:
+          AILIS_R12_TAP_SHUFFLE: '1'
+        run: node scripts/test-packaged-r12.mjs
       - name: Verify actual packaged code and relocated offline recognition
         run: node scripts/build-native-release.mjs --verify
       - name: Windows real NSIS install, installed offline ASR, first launch and uninstall
@@ -207,7 +220,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ailis-v1.8.0-${{ matrix.target }}-${{ github.sha }}
+          name: ailis-v${{ steps.package.outputs.version }}-${{ matrix.target }}-${{ github.sha }}
           compression-level: 0
           retention-days: 7
           path: |

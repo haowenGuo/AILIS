@@ -1,6 +1,6 @@
 {
   "name": "ailis",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "AILIS desktop companion with R12 Live2D, V3 agent tools, session memory, voice and editable TypeScript apps.",
   "type": "module",
   "main": "electron/main.cjs",
