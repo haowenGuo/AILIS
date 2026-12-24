@@ -237,6 +237,14 @@ describe('desktop LLM provider', () => {
             }
 
             if (request.url === '/api/chat') {
+                if (parsedBody.tools?.[0]?.function?.name === 'ailis_health_echo') {
+                    response.end(JSON.stringify({ done: true, message: {
+                        role: 'assistant', content: '', tool_calls: [{ function: {
+                            name: 'ailis_health_echo', arguments: { ok: true, kind: 'tool' }
+                        } }]
+                    } }));
+                    return;
+                }
                 response.end(JSON.stringify({
                     message: {
                         role: 'assistant',
@@ -1169,7 +1177,7 @@ describe('desktop LLM provider', () => {
         assert.equal(JSON.stringify(result).includes('auxiliary-vision-key'), false);
     });
 
-    it('runs Ollama health checks while skipping unsupported native tool calling', async () => {
+    it('probes native tool support on the selected Ollama model', async () => {
         const result = await checkDesktopLlmProvider({
             provider: 'ollama',
             baseUrl: serverUrl,
@@ -1182,7 +1190,8 @@ describe('desktop LLM provider', () => {
         assert.equal(result.ok, true);
         assert.equal(result.checks.basic.ok, true);
         assert.equal(result.checks.json.ok, true);
-        assert.equal(result.checks.toolCalling.skipped, true);
+        assert.equal(result.checks.toolCalling.ok, true);
+        assert.equal(receivedRequest.body.tools[0].function.name, 'ailis_health_echo');
     });
 
     it('reports model capability heuristics', () => {
@@ -1228,7 +1237,7 @@ describe('desktop LLM provider', () => {
 
         assert.equal(ollamaCaps.chat, true);
         assert.equal(ollamaCaps.jsonMode, true);
-        assert.equal(ollamaCaps.nativeToolCalling, false);
+        assert.equal(ollamaCaps.nativeToolCalling, true);
         assert.equal(vllmCaps.chat, true);
         assert.equal(vllmCaps.jsonMode, true);
         assert.equal(vllmCaps.nativeToolCalling, false);

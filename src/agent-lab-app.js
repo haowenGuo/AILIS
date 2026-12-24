@@ -1,4 +1,10 @@
 const elements = {
+    approvalBox: document.getElementById('approval-box'),
+    approvalTitle: document.getElementById('approval-title'),
+    approvalNote: document.getElementById('approval-note'),
+    approvalSteps: document.getElementById('approval-steps'),
+    approveBtn: document.getElementById('approve-btn'),
+    denyBtn: document.getElementById('deny-btn'),
     autoConfirmCheck: document.getElementById('auto-confirm-check'),
     closeBtn: document.getElementById('close-btn'),
     dryRunCheck: document.getElementById('dry-run-check'),
@@ -27,6 +33,7 @@ let selectedRunId = '';
 let selectedRoundIndex = 0;
 let busy = false;
 let refreshTimer = null;
+let analysisSequence = 0;
 
 function clear(element) {
     if (element) {
@@ -395,6 +402,58 @@ function renderRoundDetail() {
     renderMessages(round);
 }
 
+function renderApproval() {
+    const pending = analysis?.pendingApproval;
+    const visible = analysis?.runId === selectedRunId &&
+        (pending || analysis?.status === 'needs_approval');
+    elements.approvalBox.hidden = !visible;
+    elements.approveBtn.disabled = busy || !visible || !pending || pending.dryRun;
+    elements.denyBtn.disabled = busy || !visible || !pending;
+    elements.approveBtn.hidden = !pending || pending.dryRun;
+    elements.denyBtn.hidden = !pending;
+    elements.denyBtn.textContent = pending?.dryRun ? '结束预演' : '拒绝并结束';
+    elements.approvalTitle.textContent = !pending ? '暂无可处理的审批' :
+        pending.dryRun ? '安全预演 · 未执行' : '等待审批 · ' + pending.steps.length + ' 项操作';
+    elements.approvalNote.textContent = !pending
+        ? '此记录可能已过期、已处理或来自其他窗口。请刷新记录，或在原窗口中处理。'
+        : pending.dryRun ? '预演不会执行工具。要实际执行，请取消勾选安全 dry-run，再运行完整流程。'
+        : '仅批准以下操作，后续操作仍按权限检查。有效期至 ' + new Date(pending.expiresAt).toLocaleString();
+    elements.approvalSteps.textContent = pending?.steps.map(({ tool, args }) =>
+        tool + '\n' + JSON.stringify(args, null, 2)).join('\n\n') || '';
+    return visible;
+}
+
+function runStatus(result) {
+    if (analysis?.pendingApproval?.dryRun) return '预演结束，未执行待确认操作。';
+    if (analysis?.pendingApproval || analysis?.status === 'needs_approval') return '请在总览中查看待审批操作。';
+    if (analysis?.summary?.debugPaused) return '已暂停，可以点击下一轮继续。';
+    if (analysis?.status === 'cancelled') return '已结束，未执行待审批操作。';
+    if (result?.ok === false) return result.displayText || result.result?.displayText || '运行状态：' + result.status;
+    return result ? '任务运行完成。' : '分析已加载。';
+}
+
+async function decideApproval(decision) {
+    const pending = analysis?.pendingApproval;
+    if (busy || !pending || pending.runId !== selectedRunId) return;
+    const { approvalId, runId, sessionId } = pending;
+    busy = true;
+    renderAnalysis();
+    setStatus(decision === 'approve' ? '正在执行已批准的操作…' : '正在结束任务…');
+    try {
+        const result = await window.ailisDesktop.agentLab.decideApproval({ approvalId, runId, sessionId, decision });
+        if (selectedRunId !== runId) return;
+        await refreshRuns({ silent: true });
+        if (selectedRunId !== runId) return;
+        setStatus(result?.ok === false && result.status !== 'needs_approval'
+            ? result.displayText || '审批未完成：' + result.status : runStatus(result));
+    } catch (error) {
+        setStatus('审批失败，请刷新记录确认状态：' + (error.message || error));
+    } finally {
+        busy = false;
+        renderAnalysis();
+    }
+}
+
 function renderAnalysis() {
     const summary = analysis?.summary || {};
     const isRunning = (summary.status || analysis?.status) === 'running' || runs.some((run) =>
@@ -407,7 +466,9 @@ function renderAnalysis() {
             summary.debugPaused ? `停在第 ${Number(summary.pausedAtIteration ?? 0) + 1} 轮后` : ''
         ].filter(Boolean).join(' | ')
         : '选择或运行一个 Agent 任务后显示。';
-    elements.nextRoundBtn.disabled = busy || !summary.debugPaused || !summary.debugSessionId;
+    const waiting = renderApproval();
+    elements.runDebugBtn.disabled = elements.runFullBtn.disabled = busy;
+    elements.nextRoundBtn.disabled = busy || waiting || !summary.debugPaused || !summary.debugSessionId;
     if (elements.interruptRunBtn) {
         elements.interruptRunBtn.disabled = !busy && (!selectedRunId || !isRunning);
     }
@@ -445,7 +506,12 @@ async function loadAnalysis(runId, { silent = false } = {}) {
     if (!runId || !window.ailisDesktop?.agentLab?.getRunAnalysis) {
         return;
     }
-    selectedRunId = runId;
+    const seq = ++analysisSequence;
+    if (selectedRunId !== runId) {
+        analysis = null;
+        selectedRunId = runId;
+        renderAnalysis();
+    }
     if (!silent) {
         setStatus('正在读取 run 分析...');
     }
@@ -453,6 +519,7 @@ async function loadAnalysis(runId, { silent = false } = {}) {
         runId,
         transcriptLimit: 4000
     });
+    if (seq !== analysisSequence || selectedRunId !== runId) return;
     if (result?.ok) {
         analysis = result;
         selectedRoundIndex = Math.min(selectedRoundIndex, Math.max(0, (analysis.rounds?.length || 1) - 1));
@@ -460,7 +527,7 @@ async function loadAnalysis(runId, { silent = false } = {}) {
             selectedRoundIndex = Math.max(0, Number(analysis.summary.pausedAtIteration));
         }
         renderAnalysis();
-        setStatus(analysis.summary?.debugPaused ? '已暂停，可以点击下一轮继续。' : '分析已加载。');
+        if (!silent || !busy && (analysis.pendingApproval || analysis.status === 'cancelled')) setStatus(runStatus());
     } else {
         setStatus(`读取分析失败：${result?.error || result?.status || 'unknown'}`);
     }
@@ -515,11 +582,8 @@ async function runTask({ stepMode = false } = {}) {
         analysis = result?.analysis || null;
         selectedRunId = result?.runId || analysis?.runId || selectedRunId;
         selectedRoundIndex = Math.max(0, (analysis?.rounds?.length || 1) - 1);
-        await refreshRuns({ silent: true, selectLatest: true });
-        if (selectedRunId) {
-            await loadAnalysis(selectedRunId, { silent: true });
-        }
-        setStatus(analysis?.summary?.debugPaused ? '第一个断点已命中，可以分析后继续下一轮。' : '任务运行完成。');
+        await refreshRuns({ silent: true });
+        setStatus(runStatus(result));
     } catch (error) {
         setStatus(`运行失败：${error.message || error}`);
     } finally {
@@ -544,6 +608,7 @@ async function continueRound() {
             debugBreakAfterRound: true,
             analysis: { transcriptLimit: 4000 },
             context: {
+                source: 'agent-analysis-lab',
                 runId: selectedRunId,
                 debugSessionId: summary.debugSessionId,
                 approved: elements.autoConfirmCheck.checked === true,
@@ -555,7 +620,7 @@ async function continueRound() {
         analysis = result?.analysis || analysis;
         selectedRoundIndex = Math.max(0, (analysis?.rounds?.length || 1) - 1);
         await loadAnalysis(selectedRunId, { silent: true });
-        setStatus(analysis?.summary?.debugPaused ? '下一轮已执行并暂停。' : '调试任务已结束。');
+        setStatus(runStatus(result));
     } catch (error) {
         setStatus(`继续失败：${error.message || error}`);
     } finally {
@@ -609,6 +674,8 @@ function scheduleRefresh(runId) {
     }, 700);
 }
 
+elements.approveBtn.addEventListener('click', () => void decideApproval('approve'));
+elements.denyBtn.addEventListener('click', () => void decideApproval('deny'));
 elements.runDebugBtn?.addEventListener('click', () => void runTask({ stepMode: true }));
 elements.runFullBtn?.addEventListener('click', () => void runTask({ stepMode: false }));
 elements.nextRoundBtn?.addEventListener('click', () => void continueRound());

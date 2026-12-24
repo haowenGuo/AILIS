@@ -161,6 +161,21 @@
             font-weight: 850;
         }
 
+        .approval-box {
+            padding: 12px 16px;
+            border-left: 3px solid var(--amber);
+            background: rgba(245, 158, 11, .08);
+        }
+
+        .approval-box pre {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            max-height: 16vh;
+            overflow: auto;
+            margin: 8px 0;
+            font-size: 12px;
+        }
+
         .panel-copy {
             margin-top: 5px;
             color: var(--muted);
@@ -546,7 +561,7 @@
                         </label>
                     </div>
                     <label class="check-row">
-                        <span>安全 dry-run</span>
+                        <span>安全 dry-run（仅完整流程）</span>
                         <input id="dry-run-check" type="checkbox" checked>
                     </label>
                     <label class="check-row">
@@ -559,7 +574,7 @@
                         <button id="next-round-btn" class="primary-btn" type="button" disabled>下一轮</button>
                         <button id="interrupt-run-btn" class="danger-btn" type="button" disabled>强制中断</button>
                     </div>
-                    <div id="status-text" class="panel-copy">等待连接 Agent Lab。</div>
+                    <div id="status-text" class="panel-copy" role="status">等待连接 Agent Lab。</div>
                 </div>
                 <div id="run-list" class="run-list"></div>
             </aside>
@@ -569,6 +584,15 @@
                     <div class="panel-head">
                         <div class="panel-title">总览指标</div>
                         <div class="panel-copy" id="run-summary">选择或运行一个 Agent 任务后显示。</div>
+                    </div>
+                    <div class="approval-box" id="approval-box" hidden>
+                        <div class="panel-title" id="approval-title"></div>
+                        <div class="panel-copy" id="approval-note"></div>
+                        <pre id="approval-steps" tabindex="0"></pre>
+                        <div class="button-row">
+                            <button id="approve-btn" class="primary-btn" type="button">批准本次并继续</button>
+                            <button id="deny-btn" class="danger-btn" type="button">拒绝并结束</button>
+                        </div>
                     </div>
                     <div id="metrics" class="metrics"></div>
                 </section>

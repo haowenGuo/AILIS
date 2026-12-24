@@ -5752,32 +5752,14 @@ function registerIpc() {
         ok: true,
         entries: await ensureAILISGateway().readAuditEntries(Number(payload.limit) || 100)
     }));
-    ipcMain.handle('ailis:agent-lab-runs', async (_event, payload = {}) =>
-        ensureAILISGateway().listAgentAnalysisRuns(Number(payload.limit) || 40)
-    );
-    ipcMain.handle('ailis:agent-lab-analysis', async (_event, payload = {}) =>
-        ensureAILISGateway().analyzeAgentRun(payload.runId || '', {
-            transcriptLimit: Number(payload.transcriptLimit || payload.limit || 2000)
-        })
-    );
-    ipcMain.handle('ailis:agent-lab-run', async (_event, payload = {}) =>
-        ensureAILISGateway().runAgentAnalysis({
-            ...(payload || {}),
-            llmSettings: resolveAgentRunLlmSettings(payload?.llmSettings)
-        })
-    );
-    ipcMain.handle('ailis:agent-lab-continue', async (_event, payload = {}) =>
-        ensureAILISGateway().continueAgentAnalysis({
-            ...(payload || {}),
-            llmSettings: resolveAgentRunLlmSettings(payload?.llmSettings)
-        })
-    );
-    ipcMain.handle('ailis:agent-lab-interrupt', async (_event, payload = {}) =>
-        ensureAILISGateway().interruptAgentRun({
-            ...(payload || {}),
-            source: payload?.source || 'agent-analysis-lab'
-        })
-    );
+    require('./agent-lab-ipc.cjs').registerAgentLabIpc({
+        ipcMain, getGateway: ensureAILISGateway, getWindow: () => agentLabWindow,
+        getPageUrl: () => {
+            const page = buildRendererUrl('agent-lab.html');
+            return isDevMode() ? new URL(page).href : pathToFileURL(page).href;
+        },
+        resolveSettings: resolveAgentRunLlmSettings
+    });
 
     ipcMain.on('ailis:begin-drag-pet-window', (event) => {
         const sourceWindow = BrowserWindow.fromWebContents(event.sender);
