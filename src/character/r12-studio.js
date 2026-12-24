@@ -138,7 +138,8 @@ export function compileStudio(clips,item){
     if(item.play.refine&&!polishNumbers.has(Number(item.number)))
         item={...item,play:{...item.play,refine:false}};
     const score=compileTake(clips,item);
-    return fitFootwork(item.play.refine?polish(score,item):choreographSteps(score,item));
+    // Fit the final footfall track, including retakes with authored upper-body acting.
+    return fitFootwork(choreographSteps(item.play.refine?polish(score,item):score,item));
 }
 function compileTake(clips,item){
     const id=Number(item.number);
@@ -218,7 +219,16 @@ function compileTake(clips,item){
 // Drive fingers and lace with the same track; the bow follows the gathering.
 function clothPhrase(accent,side,seconds){
     let hem,body;
-    if(accent==='frillShake'){
+    if(accent==='flourish'){
+        // Gather before the turn. The lighter return swing trails the hips.
+        const d=side==='L'?-1:1;
+        hem=[.8,0,1.04,.18,1.48,.58,1.93,.31,2.34,.49,2.63,.35,3.12,0];
+        body={Weight:[.38,0,.83,-.26*d,1.4,.78*d,2.24,-.57*d,2.97,.12*d,3.54,0],
+            Lean:[.54,0,1.46,3.7*d,2.31,-2.9*d,3.18,0],
+            SkirtFollow:[.74,0,1.61,.84*d,2.46,-.67*d,3.1,.15*d,3.63,0],
+            TouchDip:[.46,0,.92,.24,1.52,.03,1.98,.19,2.39,.04,2.94,.18,3.56,0],
+            AilisAngleY:[.22,0,.87,-13,1.62,5,2.64,2,3.5,0]};
+    }else if(accent==='frillShake'){
         const sign=side==='L'?-1:1;
         hem=[.8,0,1.16,.49,1.44,.15,1.72,.58,2.02,.18,2.32,.46,2.67,.22,3.12,0];
         body={Weight:[.46,0,1.29,.43*sign,2.14,.28*sign,2.86,0],

@@ -23,10 +23,10 @@ function fixture() {
     return { avatar, rig, actor: new R12PetPerformance(avatar, () => avatar.busy) };
 }
 
-test('all 104 sequences finish inside real R12 tracks and release the expression', () => {
+test('all sequences finish inside real R12 tracks and release the expression', () => {
     const sequences = [...Object.entries(idleStories),
         ...Object.entries(tapLibrary).flatMap(([name, choices]) => choices.map(beats => [name, beats]))];
-    assert.equal(sequences.length, 104);
+    assert.equal(sequences.length, 98);
     for (const [name, beats] of sequences) {
         const { avatar, rig, actor } = fixture();
         assert.ok(actor.start(name, beats, idleStories[name] ? 'ambient' : 'touch'));
@@ -63,7 +63,7 @@ test('interleaved zones exhaust independent bags without repeats across refills'
     const original = Object.entries(tapCycles).map(([zone, stories]) => [zone, stories.slice()]);
     for (let step = 0; step < 61; step++) {
         for (const [name, choices] of Object.entries(tapCycles)) {
-            const count = {hair:5,face:20,hand:20,clip:3,ribbon:3,dress:10,shoes:16}[name];
+            const count = {hair:5,face:20,hand:20,clip:3,ribbon:3,dress:10,shoes:10}[name];
             assert.equal(choices.length, count);
             assert.equal(new Set(choices).size, count);
             if (name !== 'hair') {
@@ -202,8 +202,8 @@ test('fifty touch scores use supported, ordered keyforms and directional gesture
     const model = new Set(asset('Ailis.cdi3.json').Parameters.map(c => c.Id));
     const supported = new Set([...asset(refs.Motions.Idle[0].File).Curves.map(c => c.Id), ...Object.keys(touchRelease)]);
     const cuts = new Map(Object.values(tapLibrary).flat(2).map(b => [b.accent, b.until]));
-    assert.equal(Object.keys(touchScores).length, 50);
-    assert.equal(new Set(Object.values(encores).flat().map(row => JSON.stringify(row.score))).size, 30);
+    assert.equal(Object.keys(touchScores).length, 45);
+    assert.equal(new Set(Object.values(encores).flat().map(row => JSON.stringify(row.score))).size, 27);
     for (const [key, score] of Object.entries(touchScores)) {
         for (const [channel, keys] of Object.entries(score)) {
             assert.ok(supported.has('Param' + channel), channel);
@@ -227,7 +227,6 @@ test('fifty touch scores use supported, ordered keyforms and directional gesture
         assert.ok(track('squint', side, 'Eye' + side + 'Open')[30] > .8);
         assert.ok(track('offer', side, 'Elbow' + side)[60] > 40);
         assert.ok(track('tickle', side, 'Knee' + side)[30] > .8);
-        assert.ok(track('shuffle', side, 'Knee' + other)[63] > .7);
         assert.ok(track('flourish', side, 'Weight')[48] * (side === 'R' ? 1 : -1) > .6);
         assert.ok(track('cheek', side, 'StageNear' + side)[72] > .99);
         assert.ok(track('catchPalm', side, 'StageOffer' + side)[84] > .96);

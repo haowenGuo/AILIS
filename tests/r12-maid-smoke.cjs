@@ -20,7 +20,7 @@ module.exports=async({win,js,review,pause})=>{
         assert(await query('return Object.values(r.pose).every(Number.isFinite) && !a.app.renderer.gl.getError()'),name);
     };
     const state=await query('return [r.maid?.size,!!a.outfit,r.owner,r.petCurves===r.maid?.clip("Idle").curves,!!p]');
-    assert.deepEqual(state,[420,true,'idle',true,true]);
+    assert.deepEqual(state,[408,true,'idle',true,true]);
     await shot('idle');
     // Exercise the real desktop driver at subframes and mid-gesture cuts,
     // without changing the visible player's clock or its selected story.
@@ -59,8 +59,8 @@ module.exports=async({win,js,review,pause})=>{
         }
         return {ticks,exits,continuous,cuts};
     `);
-    assert.equal(probe.cuts,420,JSON.stringify(probe));
-    assert(probe.ticks>=420*18 && probe.exits>0 && probe.continuous>0);
+    assert.equal(probe.cuts,state[0],JSON.stringify(probe));
+    assert(probe.ticks>=probe.cuts*18 && probe.exits>0 && probe.continuous>0);
     console.log('R12_MAID_CUTS_PASS',JSON.stringify(probe));
     assert.deepEqual(await query(`
         if(!p.tap('hair','L'))return p.available();

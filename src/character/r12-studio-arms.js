@@ -35,12 +35,11 @@ const touches={
     B1:['rest','high'],B4:['heart','heart'],C3:['promise','rest'],snatch:'snatch',airCircle:'circle',
     palmBeat:'tap',afterYou:'present',baton:'baton',thankYou:'thanks',catchPalm:'catch',
     ripple:'ripple',offer:'offer',clasp:['knot','knot'],wave:'wave',highFive:'high',
-    D4:'snatch',E4:['plane','plane'],F4:'toe',G4:['run','swing'],H4:['cheer','cheer'],
-    B3:['swing','balance'],footFlick:'swing',windUp:['run','swing'],tapRush:'run',skate:'plane',
-    heelFreeze:'balance',quietFeet:'hover',balance:'balance',doubleDip:['hover','hover'],
-    tickle:'paw',shuffle:'swing',peek:['hover','look'],toe:'toe',
+    D4:'snatch',E4:['plane','plane'],F4:'toe',H4:['cheer','cheer'],
+    B3:['swing','balance'],footFlick:'swing',windUp:['run','swing'],
+    quietFeet:'hover',balance:'balance',tickle:'paw',peek:['hover','look'],toe:'toe',
     hemCheck:'hem',fanSkirt:'fan',frillShake:'shake',teaTray:['tray','tray'],spotlight:'present',
-    tidy:'hem',taDa:'wide',flourish:'flourish',showSkirt:['fan','fan'],A3:'temple',bounce:'wink',
+    tidy:'hem',taDa:'wide',flourish:['fan','fan'],showSkirt:['fan','fan'],A3:'temple',bounce:'wink',
     sparkle:'please',A4:['knot','knot']
 };
 const builtin={
@@ -103,7 +102,6 @@ function phrase(name,right){
     case 'catch':return [offer,shift(offer,12,6),pose(A.half,-77,109,23,'paw')];
     case 'snatch':return [offer,shift(offer,5,4),paw];
     case 'present':return [A.half,palm,pose(wide,-179,98,-32,'offer')];
-    case 'flourish':return [A.half,wide,w];
     case 'tap':return [palm,shift(palm,12,22,12),shift(palm,0,-7)];
     case 'ripple':return [offer,palm,pose(A.half,-114,47,1,'rest')];
     case 'first':return [A.half,palm,shift(palm,-1,34,12)];
@@ -242,7 +240,30 @@ function supportCheek(){
     ];
 }
 
-function authoredRoute(id,right){
+function authoredRoute(id,right,part){
+    if(part.accent==='airCircle'){
+        // A single closed loop outside the cheek; carry the elbow with
+        // the wrist so the fingertip traces a circle rather than pivoting.
+        const ring=Array.from({length:13},(_,i)=>{
+            const a=i*Math.PI/6;
+            return [.31+i/30,pose(point,-156+46*Math.cos(a),44-48*Math.sin(a),-4+9*Math.cos(a))];
+        });
+        return [[.13,pose(A.waist,-111,217,132)],[.219,A.pass],[.273,pose(A.half,-102,81,28,'point')],
+            ...ring,[.771,pose(A.half,-98,94,37,'rest')],[.824,A.pass],[.889,pose(A.waist,-117,214,128)]];
+    }
+    if(part.accent==='F4'){
+        const aim=pose(hover,-107,238,161,'point');
+        return [[.14,loose],[.238,pose(hover,-121,185,119)],[.33,pose(hover,-119,213,149,'point')],
+            [.425,aim],[.51,shift(aim,-3,-9,-4)],[.574,shift(aim,0,1)],
+            [.702,pose(hover,-135,224,152,'rest')],[.845,loose]];
+    }
+    if(part.accent==='spotlight'){
+        const high=A.wave(-198,-71,-25);
+        return [[.12,pose(A.waist,-114,220,126)],[.195,A.pass],[.275,knot],
+            [.362,pose(A.arc,-139,32,-6)],[.468,high],[.554,shift(high,-9,6,-12)],
+            [.654,shift(high,5,16,4)],[.764,pose(A.arc,-168,52,9)],[.824,A.pass],
+            [.885,pose(A.waist,-119,217,127)]];
+    }
     if(id===109 && right)return supportCheek();
     if(id===193){
         // Lead from the lower sleeve. Rest the open hand on the waist
@@ -316,15 +337,6 @@ function armPath(parts,s){
             ...settle.map(([t,p])=>[t,shift(p,0,0,360)]),
             [.803,shift(A.pass,0,0,360)],[.884,shift(lower,0,0,360)]]);
     }
-    if([254,255].includes(id)){
-        const up=pose(A.collar,-101,43,8,'fist');
-        const mid=pose(A.pass,-127,125,49,'fist');
-        const back=pose(A.waist,-151,195,116,'fist');
-        const low=pose(A.waist,-112,209,134);
-        const [first,second]=s?[back,up]:[up,back];
-        return linkPalms([[.131,low],[.207,mid],[.304,first],[.376,shift(first,2,12)],
-            [.478,mid],[.586,second],[.655,shift(second,-7,-5)],[.778,mid],[.88,low]]);
-    }
     if(id===261){
         const prime=pose(A.pass,-106,134,56,'fist'),low=pose(A.waist,-119,204,122);
         const launch=s?pose(A.collar,-91,51,17,'fist'):pose(A.arc,-142,-39,-7,'fist');
@@ -359,11 +371,7 @@ function armPath(parts,s){
         at((first&&parts.length>1 ? .49:quick ? .314:.36)+lag,
             first && parts.length>1 && role==='hide'?A.collar:a);
         at((first&&parts.length>1 ? .62:quick ? .452:.504)+lag,b);
-        if(part.retake&&role==='circle'){
-            at(.549,pose(point,-174,17,-19));
-            at(.598,c);at(.642,pose(point,-116,69,11));at(.687,a);
-            at(.731,b);
-        }else if(last && parts.length===1 && ['wave','rub','paw','run','cheer','no','baton','shake','tap'].includes(role)){
+        if(last && parts.length===1 && ['wave','rub','paw','run','cheer','no','baton','shake','tap'].includes(role)){
             at(.597+lag,c);at(.689+lag,b);
         }else at((last?(contact ? .70:.666):.811)+lag,c);
         if(last){
@@ -423,7 +431,7 @@ export function stageArms(clip,parts,id){
     const spec=armSpec(clip.duration),arms={},partial=[];
     for(const [s,side] of ['L','R'].entries()){
         if(parts.every(p=>p.arms[s]!=='rest')){
-            const authored=parts[0].retake && id===6?null:authoredRoute(id,s);
+            const authored=parts[0].retake && id===6?null:authoredRoute(id,s,parts[0]);
             arms[side]=authored?linkPalms(authored):armPath(parts,s);
         }else{
             for(const run of activeRuns(parts,s))partial.push({...run,side});

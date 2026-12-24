@@ -80,7 +80,7 @@ const beats={
     nod:[96,121,126,127,130,131,291,325,384,386],
     refuse:[76,77,87,116,136,198,199,206,326,387,388],
     sleepy:[106,107,110,166,167,170,307,312,315,372,378,382],
-    steps:[250,251,252,253,254,255,258,261,268,269,270,271,277,281,282,283,284,292,293,297,298,311,394,395,396,397,399,400,401,402],
+    steps:[250,251,252,253,258,261,268,269,270,271,277,281,282,283,284,292,293,297,298,311,394,395,396,397,399,400,401,402],
     study:Object.keys(studies).map(Number)
 };
 export const actingPlan=new Map(Object.entries(beats).flatMap(([k,a])=>a.map(n=>[n,k])));
@@ -180,6 +180,33 @@ function direct(id,type,t,side,put,extra){
     const brow=(l,r=l,k=main)=>{put('BrowLY',l,k);put('BrowRY',r,k)};
     const dip=k=>extra('TouchDip',k);
     const bend=k=>extra('FormalBow',k);
+    if(at(297,298)){
+        // Body, hands and hem are locked together in clothPhrase.
+        look(.55*d,-.72,enter);look(.14*d,.04,main);
+        put('AilisAngleZ',d*(-5*beat(.38,.22)+4*beat(.61,.2)));
+        mouth(.88,.16);eyes(.12,beat(.593,.09));
+        return;
+    }
+    if(at(289,290)){
+        const load=beat(.258,.18),open=hold(t,.29,.46,.615,.865);
+        put('TouchDip',.58*load+.14*beat(.773,.134));
+        put('KneeL',.47*load);put('KneeR',.47*load);
+        put('Weight',d*(.51*open-.32*load));put('Lean',d*(3.5*open-2*load));
+        put('AilisAngleY',10*open-13*load);put('AilisAngleZ',-5*d*open);
+        look(.6*d,.47,beat(.395,.16));look(0,0,follow);
+        eyes(.03,load);eyes(.91,open);brow(.55,.55,open);mouth(.97,.39,open);
+        extra('SkirtFollow',d*(.42*beat(.512,.17)-.25*release));
+        return;
+    }
+    if(at(227,228)){
+        const theta=2*Math.PI*(t-.31)/.4;
+        const trace=hold(t,.225,.31,.71,.805);
+        look(d*(.53-.33*Math.cos(theta)),.27*Math.sin(theta),trace);
+        put('AilisAngleX',8*d,main);put('AilisAngleY',5*Math.sin(theta-.31)*trace);
+        put('AilisAngleZ',d*(-4*main+2*trace*Math.cos(theta)));
+        mouth(.72,.12);brow(.35);eyes(.05,release);
+        return;
+    }
     // Keep isolated head and gaze takes legible without a second,
     // unrelated acting beat. Leads are in fractions of a full phrase.
     const nod=beat(.468,.208),returning=beat(.736,.146);
@@ -458,11 +485,11 @@ function direct(id,type,t,side,put,extra){
         }
         break;
     case 'steps':{
-        const feet=at(252,253,277,281,282,292,293),run=at(254,255,261,268,269,311,402),swish=at(283,284,297,298,399);
+        const feet=at(252,253,277,281,282,292,293),run=at(261,268,269,311,402),swish=at(283,284,399);
         const k=run?beat(.343,.187)-beat(.617,.176):swish?Math.sin(t*Math.PI*4)*main:main;
         body(d*10,feet?-19:-3,-4.2*d,feet?d*4.5:-d*4.6,d*.71,k);
         look(feet?.71*d:.36*d,feet?-.86:-.17,main);
-        if(feet)bend(.46*main);
+        if(feet&&!at(252,253))bend(.46*main);
         if(run)dip(.38*(beat(.3,.153)+.56*beat(.587,.109)));
         if(feet)put('SkirtFollow',.22*d,main);
         if(id===400)extra('Lean',1.6*Math.sin(11*Math.PI*t)*main);
@@ -472,24 +499,22 @@ function direct(id,type,t,side,put,extra){
             put('Lean',-support*2.6,main);put('AilisAngleZ',support*3,main);
         }
         if(at(252,253,277,281,282,292,293)){
-            if(id===252)put('TouchSkip',.68,main);
-            else if(at(253,277))put('TouchLift',.57,main);
-            else dip(.2*main);
-            put('AilisAngleY',-24,main);bend(.4*main);
+            if(at(252,253)){
+                put('FormalBow',.56*hold(t,.15,.365,.576,.812));
+                put('AilisAngleY',-24,hold(t,.095,.306,.603,.784));
+            }else{
+                if(id===277)put('TouchLift',.57,main);
+                else dip(.2*main);
+                put('AilisAngleY',-24,main);bend(.4*main);
+            }
             look(.51*d,-1,hold(t,.16,.24,.71,.83));
         }
-        if(at(254,255,402)){
+        if(id===402){
             const push=beat(.298,.142),land=beat(.633,.168);
             put('TouchDip',.34,push);
             put('Lean',2.6*d,push);put('Lean',-2.6*d,land);
             put('Weight',.72*d,push);put('Weight',-.72*d,land);
             put('TouchDip',.08,beat(.452,.138));
-        }
-        if(at(254,255)){
-            // Complete the landing before the other foot takes off.
-            const first=beat(.303,.145),second=beat(.625,.145);
-            put('TouchLift',.35*(d<0?first:second));
-            put('TouchSkip',.55*(d<0?second:first));
         }
         if(id===261){
             const load=hold(t,.112,.354,.482,.639),rise=beat(.68,.143);
@@ -502,7 +527,7 @@ function direct(id,type,t,side,put,extra){
             put('TouchLift',.43*hold(t,.21,.41,.56,.79));put('TouchDip',.23*(enter+release));
             put('Weight',-.84,main);put('Lean',2.3,main);
         }
-        if(at(283,284,297,298,399)){
+        if(at(283,284,399)){
             // No pinch here. The hem trails the weight shift instead of
             // rising on both sides independently of the hands.
             const sway=u=>beat(.36+u,.25)-.7*beat(.68+u,.24);

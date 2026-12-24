@@ -20,7 +20,7 @@ const boardNames={
     A1:'摸头后回味',A2:'单眼鼓腮',A3:'拨发展示发卡',A4:'低头理领结',B1:'迎上来击掌',B2:'提裙行礼',B3:'单脚躲开',B4:'歪头比心',
     C1:'小猫爪',C2:'遮脸偷看',C3:'伸小指拉钩',C4:'叉腰抗议',
     D1:'理理小碎发',D2:'贴掌眨眼',D3:'接住手心',D4:'怕痒缩脚',E1:'这里，再一下',E2:'花开托腮',E3:'眨眼晃手指',E4:'小飞机',
-    F1:'兔耳接收中',F2:'小声嘘',F3:'摊开手心',F4:'指指鞋尖',G1:'小猫揉揉脸',G2:'掩嘴偷笑',G3:'石头变布',G4:'原地小跑',
+    F1:'兔耳接收中',F2:'小声嘘',F3:'摊开手心',F4:'指指鞋尖',G1:'小猫揉揉脸',G2:'掩嘴偷笑',G3:'石头变布',
     H1:'给你大抱抱',H2:'双指鼓腮',H3:'挥手招呼',H4:'举拳欢呼',
     headSpring:'弹一下',earFlick:'晃晃耳边',morePlease:'还要摸摸',sleepCatch:'打个盹',tinySneeze:'小喷嚏',sunStretch:'伸展',
     fluff:'蓬松发梢',peekOut:'探头偷看',paws:'小爪爪',doze:'迷糊犯困',nuzzle:'蹭蹭微笑',cuddle:'依偎歪头',
@@ -30,12 +30,15 @@ const boardNames={
     catchPalm:'接掌',ripple:'手腕波浪',offer:'递出手心',clasp:'双手交握',wave:'挥手点头',highFive:'击掌庆祝',
     hemCheck:'看看裙边',fanSkirt:'扇动裙摆',frillShake:'抖抖花边',teaTray:'托茶盘',spotlight:'闪亮登场',encoreBow:'谢幕鞠躬',
     tidy:'整理裙摆',taDa:'亮相',curtsy:'屈膝礼',flourish:'摆裙展示',showSkirt:'展示裙摆',
-    footFlick:'轻踢一下',windUp:'蓄力',tapRush:'快步轻点',skate:'滑步',heelFreeze:'脚跟急停',quietFeet:'轻手轻脚',
-    balance:'保持平衡',doubleDip:'连屈两次膝',tickle:'脚尖怕痒',shuffle:'挪挪脚',peek:'低头看鞋',toe:'脚尖点地',
+    footFlick:'轻踢一下',windUp:'蓄力',quietFeet:'轻手轻脚',
+    balance:'保持平衡',tickle:'脚尖怕痒',peek:'低头看鞋',toe:'脚尖点地',
     sparkle:'亮晶晶',bounce:'雀跃'
 };
 const labelPose=p=>Object.entries(p).map(([k,v])=>(k==='leftHand'?'左手':k==='rightHand'?'右手':'')+v).join(' · ');
 export const tags=['手型自然','表情生动','节奏舒服','很可爱','手腕别扭','衔接生硬','表情不搭','穿模','幅度太大','动作太小'];
+// Artwork, corrections and saved reviews key off the original take numbers.
+// Never give a deleted take's number to the next item in the catalog.
+const retiredNumbers=new Set([137,254,255,262,263,264,265,266,267,272,275,276]);
 export function catalog(refs){
     const items=[];
     const add=(group,section,id,title,detail,play)=>items.push({group,section,id,title,detail,play});
@@ -91,6 +94,9 @@ export function catalog(refs){
     for(const {Name:key} of refs.Expressions)add('单独表情','基础表情','face-'+key,faces[key],'自然站姿 · '+key,{face:key});
     if(new Set(items.map(r=>r.id)).size!==items.length||items.some(i=>!i.title||!i.detail))throw Error('Unexpected R12 catalog');
     const order=['连续动作','口播动作','点击互动','待机组合','基础动作','手势与姿态','单独表情','旧版对照'];
-    return items.sort((a,b)=>order.indexOf(a.group)-order.indexOf(b.group))
-        .map((item,i)=>({...item,number:String(i+1).padStart(3,'0')}));
+    let number=0;
+    return items.sort((a,b)=>order.indexOf(a.group)-order.indexOf(b.group)).map(item=>{
+        do { number++; } while(retiredNumbers.has(number));
+        return {...item,number:String(number).padStart(3,'0')};
+    });
 }

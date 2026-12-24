@@ -42,13 +42,13 @@ test('intent contract: ordinary lines stay still and explicit choices are never 
     assert.deepEqual((await read({...example,performance:{hands:'invalid'}})).beats,[plain]);
 });
 
-test('32 intents, 160 different registered poses; real gesture peaks use the playback clock',()=>{
+test('32 intents, 159 different registered poses; real gesture peaks use the playback clock',()=>{
     assert.deepEqual(Object.keys(takes),Object.keys(intentFaces));
     assert.equal(Object.keys(takes).length,32);
     const unique=new Set();
     for(const [intent,items] of Object.entries(takes)){
         assert.ok(spoken.REWRITE_INSTRUCTION.includes(intent));
-        assert.equal(items.length,5);
+        assert.equal(items.length,intent==='委婉拒绝'?4:5);
         const emotion=intentFaces[intent];
         assert.ok(spoken.SPOKEN_EMOTIONS.has(emotion));
         for(const [name,p] of items){
@@ -61,7 +61,7 @@ test('32 intents, 160 different registered poses; real gesture peaks use the pla
             for(const {samples} of score.curves)assert.ok(samples.every(Number.isFinite));
         }
     }
-    assert.equal(unique.size,160);
+    assert.equal(unique.size,159);
 });
 
 test('apron detail is scoped to a directed take; direct gestures retain priority',()=>{
@@ -144,8 +144,9 @@ test('history penalizes same hands and head across intents; intensity shifts the
 
 test('interleaved conversations use all eligible takes before repeating, without storing dialogue',()=>{
     const d=new IntentDirector(()=>0);
-    for(let round=0;round<5;round++){
+    for(let round=0;round<Math.max(...Object.values(takes).map(t=>t.length));round++){
         for(const [intent,emotion] of Object.entries(intentFaces)){
+            if(round>=takes[intent].length)continue;
             const beat={...example,intent,emotion};
             const pick=d.resolve(beat,{duration:5,joined:true});
             assert.equal(d.resolve(beat,{duration:5,joined:true}).variant,pick.variant);

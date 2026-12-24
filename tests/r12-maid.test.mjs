@@ -22,6 +22,8 @@ const clips=new Map(Object.entries(refs.Motions).map(([name,[{File}]])=>{
 }));
 const items=catalog(refs);
 const active=items.filter(i=>i.group!=='旧版对照');
+const removed=new Set(['intent-委婉拒绝-退后半步','touch-shoes-doubleDip',
+    ...['G4','tapRush','skate','heelFreeze','shuffle'].flatMap(key=>['L','R'].map(side=>'touch-shoes-'+key+'-'+side))]);
 
 function player() {
     const rig=new MaidPerformance(clips);
@@ -121,9 +123,9 @@ test('interrupting a painted heart gives both wrists time to return to rest',()=
 test('desktop and review compile the same takes with stable catalogue IDs',()=>{
     const maid=createMaidScores(clips,refs);
     const baseline=file('tests/fixtures/r12-maid-baseline.ndjson').trim().split(/\r?\n/).map(s=>JSON.parse(s).slice(0,2));
-    assert.deepEqual(active.map(m=>[m.number,m.id]),baseline);
-    assert.equal(maid.size,420);
-    assert.equal(polishNumbers.size,245);
+    assert.deepEqual(active.map(m=>[m.number,m.id]),baseline.filter(([,id])=>!removed.has(id)));
+    assert.equal(maid.size,420-removed.size);
+    assert.equal(polishNumbers.size,243);
     for (const m of items) {
         const score=maid.take(m.id),n=Number(m.number);
         if(m.group==='旧版对照') { assert.equal(score,undefined); continue; }
@@ -168,13 +170,17 @@ test('desktop and review compile the same takes with stable catalogue IDs',()=>{
         for(const side of ['L','R']) assert(maid.story(story,side));
 });
 
-test('all 27 original one-star takes have authored repairs in the actual desktop routes',()=>{
+test('one-star takes are either removed or repaired in the actual desktop routes',()=>{
     const rows=file('tests/fixtures/r12-maid-baseline.ndjson').trim().split(/\r?\n/).map(s=>JSON.parse(s));
     const low=new Set(rows.filter(([,,rating])=>rating===1).map(([,id])=>id));
     const maid=createMaidScores(clips,refs);
     assert.equal(low.size,27);
     for(const id of low){
         const m=active.find(m=>m.id===id);
+        if(removed.has(id)){
+            assert.equal(m,undefined,id);
+            continue;
+        }
         const {zone,story,side}=m.play;
         if(story)assert.ok(tapCycles[zone].includes(story),id);
         const s=maid.take(id),tracks=new Map(s.curves.map(c=>[c.Id.slice(5),c.samples]));
@@ -183,18 +189,11 @@ test('all 27 original one-star takes have authored repairs in the actual desktop
         if(zone==='dress'){
             assert.equal(peaks('TouchHem',.36),id.includes('frillShake')?3:1,id);
             if(id.endsWith('curtsy'))assert.equal(peaks('TouchDip',.7),1);
-        }else if(id.endsWith('doubleDip')){
-            assert.equal(peaks('TouchDip',.65),2);
-        }else if(zone==='shoes'||id==='intent-委婉拒绝-退后半步'){
+        }else if(zone==='shoes'){
             const forward=side==='R'?'TouchLift':'TouchSkip';
             const other=side==='R'?'TouchSkip':'TouchLift';
-            const action=story?.[0].accent??'retreat';
-            assert.equal(peaks(forward,.055),['tapRush','toe','retreat'].includes(action)?2:1,id);
-            assert.equal(peaks(other,.055),['tapRush','skate','shuffle'].includes(action)?1:0,id);
-            if(action==='retreat'){
-                const travel=tracks.get('TouchTravelL'),lift=tracks.get('TouchSkip');
-                assert.ok(travel.every((x,i)=>x+84*lift[i]<32),'heels overlap');
-            }
+            assert.equal(peaks(forward,.055),story[0].accent==='toe'?2:1,id);
+            assert.equal(peaks(other,.055),0,id);
             for(const key of ['TouchTravelL','TouchTravelR','TouchSkip','TouchLift']){
                 const samples=tracks.get(key);
                 assert.ok(samples[0]===0 && samples[n]===0,id);
@@ -218,11 +217,43 @@ test('all 27 original one-star takes have authored repairs in the actual desktop
     }
 });
 
-test('an interrupted skating step cannot offset the shoes in the following conversation',()=>{
+test('touch retakes keep the gesture readable on both sides of the actual R12 catalog',()=>{
+    const maid=createMaidScores(clips,refs);
+    const track=(s,name)=>s.curves.find(c=>c.Id==='Param'+name).samples;
+    const at=(s,name,t)=>track(s,name)[Math.round(t*s.seconds*60)];
+    for(const side of ['L','R']){
+        const take=id=>maid.take('touch-'+id+'-'+side);
+        const skirt=take('dress-flourish');
+        assert.ok(Math.max(...track(skirt,'TouchHem'))>.48);
+        assert.ok(Math.min(...track(skirt,'Weight'))<-.4 && Math.max(...track(skirt,'Weight'))>.4);
+        const high=take('dress-spotlight').illustrated.wrists[side];
+        assert.ok(high.points.some(([,x,y],i)=>x<-180 && y<-40 && high.shapes[i]==='wave'));
+        const path=take('hand-airCircle').illustrated.wrists[side];
+        const loop=path.points.filter(([t],i)=>t>=.30 && t<=.72 && path.shapes[i]==='point');
+        const span=k=>Math.max(...loop.map(p=>p[k]))-Math.min(...loop.map(p=>p[k]));
+        assert.ok(span(1)>80 && span(2)>80);
+        assert.ok(Math.hypot(loop.at(-1)[1]-loop[0][1],loop.at(-1)[2]-loop[0][2])<3);
+        const point=take('shoes-F4'),hand=point.illustrated.wrists[side];
+        assert.ok(hand.points.some(([t,,y],i)=>y>225 && hand.shapes[i]==='point' &&
+            at(point,'EyeBallY',t)<-.8 && at(point,'AilisAngleY',t)<-18));
+    }
+});
+
+test('removed takes cannot be replayed through the catalog, speech, or either shoe',()=>{
+    const maid=createMaidScores(clips,refs);
+    for(const id of removed){
+        assert.equal(maid.take(id),undefined,id);
+        assert.ok(!items.some(item=>item.id===id),id);
+    }
+    for(const [beat] of tapCycles.shoes)
+        assert.ok(!removed.has('touch-shoes-'+beat.accent) && !removed.has('touch-shoes-'+beat.accent+'-L'));
+});
+
+test('an interrupted pointing step cannot offset the shoes in the following conversation',()=>{
     for(const side of ['L','R']){
         const {play,advance,rig}=player();
-        play('touch-shoes-skate-'+side);
-        advance(57);
+        play('touch-shoes-F4-'+side);
+        advance(Math.round(30*rig.directed.seconds*.48));
         const channel='ParamTouchTravel'+side;
         assert.ok(Math.abs(rig.pose[channel])>60);
         play('face-happy');

@@ -15,7 +15,7 @@ const clip = {duration:listen.Meta.Duration,curves:listen.Curves.map(c=>({
 
 test('each authored board occurs once in the library with real, releasable R12 keys',()=>{
     assert.deepEqual(boards.map(b=>b.key),['D1','D2','D3','D4','E1','E2','E3','E4',
-        'F1','F2','F3','F4','G1','G2','G3','G4','H1','H2','H3','H4','A1','A2','A3','A4','B1','B2','B3','B4','C1','C2','C3','C4']);
+        'F1','F2','F3','F4','G1','G2','G3','H1','H2','H3','H4','A1','A2','A3','A4','B1','B2','B3','B4','C1','C2','C3','C4']);
     assert.equal(new Set(extensionIds).size,extensionIds.length);
     for(const id of extensionIds) assert.ok(native.has(id) && touchRelease[id]>0,id);
     for(const {key,zone,seconds} of boards){

@@ -170,21 +170,6 @@ export const touchScores = {
         MouthForm: [.39, -.83, 1.77, -.62, 2.62, .52], MouthOpenY: [.41, .36, 1, .11, 1.63, .24, 2.27, 0],
         SkirtFollow: [.84, .68, 1.51, -.53, 2.06, .4, 2.64, -.29, 3.29, 0]
     },
-    doubleDip: {
-        ...forward, ...restArms, ...handsFront,
-        GatherHands: [.11, 0, .74, -.96, 1.08, -.79, 1.61, -1, 2.05, -.82, 2.45, -.96, 3.28, 0],
-        KneeR: [.32, 0, .73, .96, 1.15, 0, 1.61, .94, 2.08, 0, 2.43, .26, 2.89, 0],
-        KneeL: [.35, 0, .78, .96, 1.21, 0, 1.67, .94, 2.13, 0, 2.47, .29, 2.9, 0],
-        AnkleR: [.78, 3.35, 1.19, .07, 1.64, 3.32, 2.16, 0], AnkleL: [.78, -3.35, 1.19, -.07, 1.64, -3.32, 2.16, 0],
-        FormalBow: [.34, 0, .8, .29, 1.21, .01, 1.7, .34, 2.11, 0],
-        AilisAngleY: [.82, -5.33, 1.25, 1.87, 1.69, -5.64, 2.15, 1.94, 2.54, -1.76, 3.12, 0],
-        AilisAngleZ: [.79, 2.47, 1.66, -3.42, 2.41, 1.9, 3.17, 0],
-        EyeBallY: [.42, -.72, .85, -.52, 1.27, 0],
-        EyeLOpen: [.54, .97, .79, .03, 1.12, 1, 1.42, .97, 1.7, .04, 2.23, .02, 2.61, 1],
-        EyeROpen: [.52, .97, .76, .01, 1.1, 1, 1.42, .96, 1.71, .02, 2.21, .02, 2.62, 1],
-        FringeFollow: [.93, .47, 1.34, -.34, 1.86, .49, 2.26, -.32, 2.64, .16, 3.17, 0],
-        MouthOpenY: [1.65, 0, 2.02, .25, 2.51, 0]
-    },
     // Lift both wrists in loose, staggered little paws. Lead the spring with
     // the elbows and trail the head bounce with the fringe.
     paws: {
@@ -297,26 +282,13 @@ export const touchScores = {
         WristL: [.67, 15, 1.18, -11, 1.93, 3], SkirtFollow: [.72, .38, 1.73, -.22, 2.39, 0],
         MouthOpenY: [.36, .28, .71, .07, 1.02, 0], MouthForm: [.37, -.51, .74, -.22, 1.54, .49, 2.36, .35]
     },
-    shuffle: {
-        ...forward,
-        EyeLOpen: [.31, .93, .91, .89, 1.22, .06, 1.72, .06, 2.04, 1],
-        EyeROpen: [.34, .94, .93, .87, 1.19, .05, 1.69, .06, 2.01, 1],
-        EyeBallY: [.41, -.58, .92, -.51, 1.44, 0], AilisAngleY: [.53, -4.1, 1.31, 1.3, 1.81, -.8, 2.42, 0],
-        Weight: [.47, -.52, 1, .53, 1.55, -.55, 2.08, .46, 2.71, 0],
-        Lean: [.52, -2.8, 1.06, 2.81, 1.6, -2.6, 2.13, 2.36, 2.78, 0],
-        AilisAngleZ: [.64, 2.92, 1.18, -2.5, 1.73, 2.7, 2.29, -2.1, 2.8, 0],
-        KneeR: [.54, .87, .97, 0, 1.6, .82, 2.06, 0], AnkleR: [.58, -4.9, 1, 0, 1.63, -4.8, 2.12, 0],
-        KneeL: [.54, 0, 1.05, .81, 1.51, 0, 2.12, .77, 2.67, 0], AnkleL: [.59, 0, 1.11, 4.7, 1.56, 0, 2.17, 4.6, 2.71, 0],
-        ElbowL: [.56, 28, 1.03, 69, 1.6, 27, 2.1, 67, 2.87, 4], ElbowR: [.5, 65, 1.05, 31, 1.57, 68, 2.1, 27, 2.79, 5],
-        SkirtFollow: [.68, .39, 1.21, -.37, 1.75, .38, 2.28, -.32, 2.85, 0]
-    }
 };
 
 // Contact-specific motions can be reflected; the calibrated mouth reach and
 // two-handed poses intentionally keep their authored orientation.
 export const directionalTouches = new Set([
     ...added.filter(item => item.mirror).map(item => item.key),
-    'squint', 'offer', 'flourish', 'tickle', 'shuffle',
+    'squint', 'offer', 'flourish', 'tickle',
     'peekOut', 'cheek', 'catchPalm', 'ripple', 'tidy', 'taDa', 'balance'
 ]);
 

@@ -35,7 +35,7 @@ test('retakes: three separate skirt gestures and linked three-beat cues',()=>{
 });
 
 test('each desktop score and touch variant has a unique selectable entry',()=>{
-    assert.equal(new Set(list.map(m=>m.id)).size,440);
+    assert.equal(new Set(list.map(m=>m.id)).size,428);
     assert.equal(list.filter(m=>m.group==='口播动作').length,Object.values(takes).flat().length);
     assert.equal(list.filter(m=>m.group==='旧版对照').length,20);
     for(const m of list){

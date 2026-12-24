@@ -22,8 +22,8 @@ const scores=queue.map(item=>compileStudio(clips,item));
 const byId=id=>scores.find(s=>s.illustrated.id===id);
 
 test('studio keeps approved takes and source clips, excludes retired comparisons',()=>{
-    assert.equal(scores.length,420);
-    assert.equal(new Set(scores.map(s=>s.illustrated.id)).size,420);
+    assert.equal(scores.length,408);
+    assert.equal(new Set(scores.map(s=>s.illustrated.id)).size,scores.length);
     for(const item of library.filter(x=>x.group==='旧版对照'))assert.throws(()=>compileStudio(clips,item));
     for(const id of illustratedIds){
         const before=compileIllustrated(clips,id),after=byId(id);

@@ -179,7 +179,6 @@ export const takes = {
     ],
     委婉拒绝: [
         ['轻轻摇头', {head:'摇头', eyes:'轻眨', tempo:'舒缓', size:'小幅'}],
-        ['退后半步', {body:'后缩', gaze:'低垂', head:'摇头', legs:'换重心', size:'小幅'}],
         ['容我解释', {leftHand:'摊掌', head:'摇头', tempo:'舒缓'}],
         ['有所保留', {hands:'理领结', head:'侧看', gaze:'躲闪', ending:'回望'}],
         ['坚持立场', {hands:'抱臂', head:'摇头', eyes:'轻眨', body:'挺身'}],

@@ -48,8 +48,7 @@ const newTaps = {
         touch('offer', 3.19, 'comforting'), touch('clasp', 3.48, 'shy')],
     dress: [touch('tidy', 3.97, 'shy'), touch('taDa', 3.88, 'victory'),
         touch('curtsy', 2.96, 'happy'), touch('flourish', 3.53, 'victory')],
-    shoes: [touch('balance', 3.64, 'happy'), touch('doubleDip', 3.42, 'love'),
-        touch('tickle', 2.79, 'shy'), touch('shuffle', 3.02, 'happy')]
+    shoes: [touch('balance', 3.64, 'happy'), touch('tickle', 2.79, 'shy')]
 };
 export const tapLibrary = Object.fromEntries(Object.keys(tapStories).map(name => {
     const added = (encores[name] || []).map(({ key, until, face }) => touch(key, until, face));
@@ -70,8 +69,7 @@ export const reviewCycles = {
 const released = (zone, keys) => reviewCycles[zone].filter(([beat]) => keys.includes(beat.accent ?? beat.motion));
 export const tapCycles = {
     ...reviewCycles,
-    shoes: released('shoes', ['D4','E4','F4','G4','H4','B3','windUp','peek',
-        'footFlick','tapRush','skate','heelFreeze','doubleDip','tickle','shuffle','toe']),
+    shoes: released('shoes', ['D4','E4','F4','H4','B3','windUp','peek','footFlick','tickle','toe']),
     dress: released('dress', ['B2','hemCheck','spotlight','encoreBow','taDa','flourish','Curious',
         'frillShake','curtsy','showSkirt'])
 };
