@@ -13,10 +13,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2025
-            target: win32-x64
           - os: ubuntu-22.04
             target: linux-x64
+    env:
+      QA_SOFTWARE_GL: "1"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

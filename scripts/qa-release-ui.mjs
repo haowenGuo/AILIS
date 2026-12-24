@@ -32,7 +32,10 @@ const report={kind,platform:process.platform,start:new Date(start),ok:false};
 // Xvfb only provides a display. A desktop window manager handles maximize / restore.
 const wm=!windows && spawn('/usr/bin/openbox',['--sm-disable'],{env,stdio:'ignore'});
 if(wm) await sleep(800);
-const child=spawn(exe,['--remote-debugging-address=127.0.0.1','--remote-debugging-port='+port,
+// CI-only control: the hosted VM has no usable GPU. Never ship these flags.
+const driver=!windows && process.env.QA_SOFTWARE_GL==='1'?['--use-gl=angle','--use-angle=swiftshader']:[];
+report.driverArgs=driver;
+const child=spawn(exe,[...driver,'--remote-debugging-address=127.0.0.1','--remote-debugging-port='+port,
     '--user-data-dir='+profile,'--mute-audio'],{cwd:dir,env,windowsHide:true,detached:!windows,stdio:['ignore','ignore','pipe']});
 let diagnostics='';
 child.stderr.on('data',d=>{diagnostics=(diagnostics+d).slice(-7000);});
@@ -75,6 +78,15 @@ async function capture(c,name) {
 }
 try {
     const pet=await connect('pet',kind==='portable'?300000:90000);
+    report.graphics=await pet.evaluate(`(()=>{
+        const el=document.createElement('canvas'), gl=el.getContext('webgl2') || el.getContext('webgl');
+        if(!gl) return {webgl:false};
+        const ext=gl.getExtension('WEBGL_debug_renderer_info');
+        const renderer=gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL || gl.RENDERER);
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return {webgl:true,renderer};
+    })()`);
+    console.log(kind,'graphics',JSON.stringify(report.graphics));
     const ready=await until('Live2D startup',()=>pet.evaluate(`window.avatar?.isModelLoaded && avatar.debug.frames>3 && ({
         name:avatar.definition.AilisPerformance,kind:avatar.kind,frame:avatar.debug.frames,
         contextLost:avatar.app.renderer.gl.isContextLost()
