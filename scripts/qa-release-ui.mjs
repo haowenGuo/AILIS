@@ -87,18 +87,23 @@ try {
         return {webgl:true,renderer};
     })()`);
     console.log(kind,'graphics',JSON.stringify(report.graphics));
-    const ready=await until('Live2D startup',()=>pet.evaluate(`window.avatar?.isModelLoaded && avatar.debug.frames>3 && ({
+    const dynamic=report.graphics.webgl;
+    if(windows || driver.length) assert.ok(dynamic,'Expected a WebGL device on this runner');
+    const stillReady=`window.avatar?.kind==='static' && avatar.still?.complete &&
+        avatar.still.naturalHeight>500 && avatar.getAvatarHitTestBounds()?.width>20`;
+    const ready=await until('R12 startup',()=>pet.evaluate(dynamic?`window.avatar?.isModelLoaded && avatar.debug.frames>3 && ({
         name:avatar.definition.AilisPerformance,kind:avatar.kind,frame:avatar.debug.frames,
         contextLost:avatar.app.renderer.gl.isContextLost()
-    })`));
+    })`:`${stillReady} && ({name:avatar.still.alt,kind:avatar.kind,src:avatar.still.src.split('/').at(-1)})`));
     report.readyMs=Date.now()-start;
     report.avatar=ready;
-    assert.equal(ready.kind,'live2d');
-    assert.equal(ready.name,'silver-maid-05');
-    assert.equal(ready.contextLost,false);
+    assert.equal(ready.kind,dynamic?'live2d':'static');
+    assert.equal(ready.name,dynamic?'silver-maid-05':'AILIS R12');
+    if (dynamic) assert.equal(ready.contextLost,false);
+    else assert.match(ready.src,/^r12-idle-.*\.png$/);
     await capture(pet,'pet');
-    await until('animation advances',()=>pet.evaluate('avatar.debug.frames>'+ (ready.frame+3)),15000);
-    console.log(kind,'Live2D ready',report.readyMs,'ms');
+    if (dynamic) await until('animation advances',()=>pet.evaluate('avatar.debug.frames>'+ (ready.frame+3)),15000);
+    console.log(kind,ready.kind,'ready',report.readyMs,'ms');
     await pet.evaluate('window.ailisDesktop.showChatWindow()');
     const chat=await connect('chat');
     await until('chat input',()=>chat.evaluate("!!document.querySelector('#message-input')?.clientWidth"));
@@ -118,8 +123,10 @@ try {
     // #companion-scene is intentionally hidden below 800 CSS pixels.
     if(report.defaultWidth<800) await chat.evaluate("document.querySelector('#maximize-btn').click()");
     report.wideWidth=await until('maximize',()=>chat.evaluate('innerWidth>=800 && innerWidth'),15000);
+    const scene=dynamic?'canvas':'img';
     await until('chat character',()=>chat.evaluate(`document.querySelector('#companion-scene')?.dataset.ready==='true' &&
-        document.querySelector('#companion-avatar canvas')?.clientWidth>0`));
+        document.querySelector('#companion-avatar')?.dataset.renderer==='${ready.kind}' &&
+        document.querySelector('#companion-avatar ${scene}')?.clientWidth>0`));
     report.chatReady=true;
     await sleep(800);
     await capture(chat,'chat');
@@ -133,7 +140,7 @@ try {
     await pet.evaluate('window.ailisDesktop.showChatWindow()');
     const reopened=await connect('chat');
     await until('reopen keeps chat',()=>reopened.evaluate('!document.hidden && '+answered));
-    assert.ok(await pet.evaluate('avatar.isModelLoaded && !avatar.app.renderer.gl.isContextLost()'));
+    assert.ok(await pet.evaluate(dynamic?'avatar.isModelLoaded && !avatar.app.renderer.gl.isContextLost()':stillReady));
     report.reopened=true;
     report.ok=true;
     console.log(JSON.stringify(report));

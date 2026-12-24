@@ -7,18 +7,28 @@ permissions:
   actions: read
 jobs:
   user-install:
-    name: Real UI - ${{ matrix.target }}
+    name: Real UI - ${{ matrix.label }}
     if: github.repository == 'haowenGuo/AILIS'
     strategy:
       fail-fast: false
       matrix:
         include:
+          - os: windows-2025
+            target: win32-x64
+            label: win32-x64
+            software: '0'
           - os: ubuntu-22.04
             target: linux-x64
+            label: linux-x64
+            software: '0'
+          - os: ubuntu-22.04
+            target: linux-x64
+            label: webgl-linux
+            software: '1'
     env:
-      QA_SOFTWARE_GL: "1"
+      QA_SOFTWARE_GL: ${{ matrix.software }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,8 +41,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET: ${{ matrix.target }}
-          SOURCE: 917e5c95c0d9521b0850d980f073edf18404c8a9
-          RUN: '51549911464'
+          SOURCE: 29bd94669b7dffdcb4a63fe22989780384307118
+          RUN: '51561190755'
         run: |
           set -eu
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_sha)" = "$SOURCE"
@@ -40,7 +50,7 @@ jobs:
             status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" --jq ".jobs[] | select(.name == \"Native package and offline acceptance - $TARGET\") | .conclusion // .status")
             if [ "$status" = success ]; then break; fi
             if [ "$status" != in_progress ] && [ "$status" != queued ]; then echo "$status"; exit 1; fi
-            sleep 20
+            sleep 45
           done
           test "$status" = success
           gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n "ailis-v1.8.1-$TARGET-$SOURCE" -D packages
@@ -129,7 +139,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-ui-${{ matrix.target }}-${{ github.run_attempt }}
+          name: native-ui-${{ matrix.label }}-${{ github.run_attempt }}
           path: proof/
           if-no-files-found: error
           retention-days: 7
