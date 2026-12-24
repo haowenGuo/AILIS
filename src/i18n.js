@@ -36,6 +36,7 @@ const HTML_LANG = Object.freeze({
 
 const PHRASES = Object.freeze({
     en: {
+        "WebGL 不可用，已显示静态人物。聊天功能不受影响。": "WebGL is unavailable. A still character is shown. Chat is available.",
         "快捷设置": "Quick controls",
         "随时在你身边": "Always within reach",
         "人物大小": "Character size",
@@ -403,6 +404,7 @@ const PHRASES = Object.freeze({
         'AILIS正在思考...': 'AILIS is thinking...'
     },
     ja: {
+        "WebGL 不可用，已显示静态人物。聊天功能不受影响。": "WebGL が使えないため、静止画を表示しています。チャットは利用できます。",
         "快捷设置": "クイック設定",
         "随时在你身边": "いつも、すぐそばに",
         "人物大小": "キャラクターサイズ",
@@ -723,6 +725,7 @@ const PHRASES = Object.freeze({
         'AILIS正在思考...': 'AILIS が考えています...'
     },
     ko: {
+        "WebGL 不可用，已显示静态人物。聊天功能不受影响。": "WebGL을 사용할 수 없어 정지 이미지를 표시합니다. 채팅은 계속 이용할 수 있습니다.",
         "快捷设置": "빠른 설정",
         "随时在你身边": "언제나 곁에",
         "人物大小": "캐릭터 크기",

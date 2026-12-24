@@ -6,7 +6,8 @@ const payload=process.env.AILIS_R12_SMOKE_APP || root, dist=path.resolve(process
 const review=process.env.AILIS_R12_REVIEW_DIR;
 const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'ailis-r12-'));
 app.setPath('userData',scratch);
-app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+const staticCheck = process.env.AILIS_R12_NO_WEBGL === '1';
+if (!staticCheck) app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 const waveCheck=process.env.AILIS_R12_WAVE_HEART==='1';
 const contactCheck=process.env.AILIS_R12_FOOT_CONTACT==='1';
 const speechCheck=process.env.AILIS_R12_SPEECH_SYNC==='1';
@@ -269,11 +270,45 @@ app.whenReady().then(async()=>{
     });
     const petCheck = process.env.AILIS_R12_PET_REACTIONS === '1';
     const offscreen=petCheck || waveCheck || maidCheck || speechCheck || shuffleCheck;
-    const win=new BrowserWindow({show:false,width:petCheck?280:520,height:petCheck?380:780,webPreferences:{offscreen,preload:path.join(payload,'electron/preload.cjs'),backgroundThrottling:false}});
+    const win=new BrowserWindow({show:false,width:petCheck?280:520,height:petCheck?380:780,webPreferences:{webgl:!staticCheck,offscreen,preload:path.join(payload,'electron/preload.cjs'),backgroundThrottling:false}});
     if (offscreen) win.webContents.on('paint', () => {});
     win.webContents.on('console-message',(_event,...args)=>{let msg=args[0]?.message??args[1];if(msg&&/error|failed|Uncaught/i.test(msg))errors.push(String(msg).slice(0,500));});
     await win.loadFile(path.join(dist,'pet.html'));
     const js=expr=>win.webContents.executeJavaScript(expr);
+    if (staticCheck) {
+      const still = async selector => {
+        const visible = `(() => {
+          const img = document.querySelector('${selector}[data-renderer=static] img');
+          return img?.naturalWidth >= 500 && img.clientHeight > 0 && img.complete;
+        })()`;
+        for(let n=0;n<100 && !await js(visible);n++) await pause(100);
+        if(!await js(visible)) assert.fail(JSON.stringify({selector,errors,state:await js(`({
+          kind:window.avatar?.kind, gl:!!document.createElement('canvas').getContext('webgl'),
+          renderer:document.querySelector('${selector}')?.dataset.renderer,
+          text:document.querySelector('${selector}')?.innerText?.slice(0,100)
+        })`)}));
+      };
+      await still('#canvas-container');
+      assert.equal(await js('avatar.kind'),'static');
+      assert.equal(await js('avatar.isModelLoaded'),false);
+      assert.ok(await js('avatar.getAvatarHitTestBounds().height>0'));
+      const actions=[];
+      for(const name of ['begin-drag-pet-window','drag-pet-window','end-drag-pet-window'])
+        ipcMain.on('ailis:'+name,()=>actions.push(name));
+      ipcMain.handle('ailis:show-chat-window',()=>{actions.push('chat');return true;});
+      const mouse=(type,x)=>win.webContents.sendInputEvent({type,x,y:380,button:'left',clickCount:1});
+      mouse('mouseDown',250);mouse('mouseMove',275);mouse('mouseUp',275);
+      await pause(150);
+      for(let i=0;i<2;i++){mouse('mouseDown',260);mouse('mouseUp',260);}
+      for(let n=0;n<30 && !actions.includes('chat');n++) await pause(100);
+      assert.ok(actions.includes('drag-pet-window') && actions.includes('end-drag-pet-window') && actions.includes('chat'),JSON.stringify(actions));
+      win.setSize(1100,780);
+      await win.loadFile(path.join(dist,'chat.html'));
+      await still('#companion-avatar');
+      assert.ok(await js("document.getElementById('chat-companion-motion').disabled && !document.getElementById('message-input').disabled"));
+      console.log('R12_NO_WEBGL_PASS',JSON.stringify(actions));
+      win.destroy();app.exit(0);return;
+    }
     for(let n=0;n<150&&!await js('window.avatar?.isModelLoaded && window.avatar.debug.frames>2');n++)await pause(150);
     assert.ok(await js('window.avatar?.isModelLoaded'),JSON.stringify({errors,assets:assetRequests.slice(-6)}));
     assert.equal(await js('window.avatar.kind'),'live2d');

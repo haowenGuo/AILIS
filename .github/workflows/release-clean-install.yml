@@ -203,6 +203,10 @@ jobs:
         env:
           AILIS_R12_TAP_SHUFFLE: '1'
         run: node scripts/test-packaged-r12.mjs
+      - name: Verify offline R12 still, drag and chat without WebGL
+        env:
+          AILIS_R12_NO_WEBGL: '1'
+        run: node scripts/test-packaged-r12.mjs
       - name: Verify actual packaged code and relocated offline recognition
         run: node scripts/build-native-release.mjs --verify
       - name: Windows real NSIS install, installed offline ASR, first launch and uninstall

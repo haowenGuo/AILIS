@@ -127,10 +127,11 @@ window.addEventListener('DOMContentLoaded', async () => {
         else avatar.app.ticker.start();
     };
     try {
-        await avatar.init('canvas-container');
-        await avatar.loadModel();
-        document.addEventListener('visibilitychange', syncPetVisibility);
-        syncPetVisibility();
+        await avatar.mount('canvas-container');
+        if (avatar.isModelLoaded) {
+            document.addEventListener('visibilitychange', syncPetVisibility);
+            syncPetVisibility();
+        }
     } catch (error) {
         console.error('[R12] Character load failed', error);
         const warning = document.createElement('p');

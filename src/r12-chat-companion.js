@@ -37,8 +37,18 @@ export function installChatCompanion({root,toggle,translate=t=>t}={}) {
         if (disposed || !visible()) { if(ready) avatar.app.ticker.stop(); return; }
         if (!ready) {
             if (!loading) loading=(async()=>{
-                await avatar.init('companion-avatar'); if(disposed)return;
-                await avatar.loadModel(); if(disposed)return;
+                await avatar.mount('companion-avatar'); if(disposed)return;
+                if (avatar.kind === 'static') {
+                    status.textContent='';
+                    root.dataset.ready='true';
+                    root.title=translate('WebGL 不可用，已显示静态人物。聊天功能不受影响。');
+                    if (toggle) {
+                        toggle.disabled=true;
+                        toggle.checked=false;
+                        toggle.title=root.title;
+                    }
+                    return;
+                }
                 // Consume the latest voice frame before Cubism's normal-priority update.
                 avatar.app.ticker.add(update, undefined, 50);
                 ready=true; status.textContent=''; root.dataset.ready='true'; wake();
