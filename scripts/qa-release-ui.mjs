@@ -29,6 +29,9 @@ const port=await findFreePort();
 const start=Date.now();
 const profile=path.join(dir,'全新用户 profile');
 const report={kind,platform:process.platform,start:new Date(start),ok:false};
+// Xvfb only provides a display. A desktop window manager handles maximize / restore.
+const wm=!windows && spawn('/usr/bin/openbox',['--sm-disable'],{env,stdio:'ignore'});
+if(wm) await sleep(800);
 const child=spawn(exe,['--remote-debugging-address=127.0.0.1','--remote-debugging-port='+port,
     '--user-data-dir='+profile,'--mute-audio'],{cwd:dir,env,windowsHide:true,detached:!windows,stdio:['ignore','ignore','pipe']});
 let diagnostics='';
@@ -86,25 +89,38 @@ try {
     console.log(kind,'Live2D ready',report.readyMs,'ms');
     await pet.evaluate('window.ailisDesktop.showChatWindow()');
     const chat=await connect('chat');
-    await until('chat character',()=>chat.evaluate(`document.querySelector('#companion-scene')?.dataset.ready==='true' &&
-        !!document.querySelector('#companion-avatar canvas') && !!document.querySelector('#message-input')`));
-    report.chatReady=true;
+    await until('chat input',()=>chat.evaluate("!!document.querySelector('#message-input')?.clientWidth"));
+    report.defaultWidth=await chat.evaluate('innerWidth');
+    const answerSelector='#message-list .message-ai[data-message-role=assistant]:not(.task-progress)';
     const nonce='r12'+randomBytes(5).toString('hex');
+    const answered=`[...document.querySelectorAll('${answerSelector}')].some(e=>e.innerText.includes('${nonce}') && !e.querySelector('.task-receipt'))`;
     await chat.evaluate("document.querySelector('#message-input').focus()");
     await chat.send('Input.insertText',{text:'Please reply with this exact code only: '+nonce});
     await until('send enabled',()=>chat.evaluate("!document.querySelector('#send-btn').disabled"));
     const sent=Date.now();
     await chat.evaluate("document.querySelector('#send-btn').click()");
-    await until('assistant reply in chat',()=>chat.evaluate(`[...document.querySelectorAll('#message-list .message-ai[data-message-role=assistant]')]
-        .some(e=>e.innerText.includes('${nonce}') && !e.querySelector('.task-receipt'))`),150000);
+    await until('assistant reply in chat',()=>chat.evaluate(answered),150000);
     report.replyMs=Date.now()-sent;
     report.nonceMatched=true;
+    await capture(chat,'compact');
+    // #companion-scene is intentionally hidden below 800 CSS pixels.
+    if(report.defaultWidth<800) await chat.evaluate("document.querySelector('#maximize-btn').click()");
+    report.wideWidth=await until('maximize',()=>chat.evaluate('innerWidth>=800 && innerWidth'),15000);
+    await until('chat character',()=>chat.evaluate(`document.querySelector('#companion-scene')?.dataset.ready==='true' &&
+        document.querySelector('#companion-avatar canvas')?.clientWidth>0`));
+    report.chatReady=true;
+    await sleep(800);
     await capture(chat,'chat');
-    await chat.evaluate('window.ailisDesktop.hideChatWindow()');
+    if(report.defaultWidth<800) {
+        await chat.evaluate("document.querySelector('#maximize-btn').click()");
+        await until('restore',()=>chat.evaluate('innerWidth<800'),15000);
+    }
+    await chat.evaluate("document.querySelector('#close-btn').click()");
+    await until('hide',()=>chat.evaluate('document.hidden'),15000);
     await sleep(1200);
     await pet.evaluate('window.ailisDesktop.showChatWindow()');
     const reopened=await connect('chat');
-    await until('reopen keeps chat',()=>reopened.evaluate(`document.querySelector('#message-list .message-ai')?.innerText.includes('${nonce}')`));
+    await until('reopen keeps chat',()=>reopened.evaluate('!document.hidden && '+answered));
     assert.ok(await pet.evaluate('avatar.isModelLoaded && !avatar.app.renderer.gl.isContextLost()'));
     report.reopened=true;
     report.ok=true;
@@ -125,5 +141,6 @@ try {
         if(windows) spawnSync('taskkill',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'});
         else try {process.kill(-child.pid,'SIGTERM');} catch{}
     }
+    if(wm?.pid) wm.kill();
     await fs.writeFile(path.join(out,'result.json'),JSON.stringify(report,null,2));
 }

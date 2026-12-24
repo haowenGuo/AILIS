@@ -57,7 +57,7 @@ jobs:
           const files=manifest.artifacts.filter(a=>/\.(exe|deb|tar\.gz|AppImage)$/.test(a.file));
           assert.equal(files.length,TARGET==='win32-x64'?2:3);
           for(const file of files) {
-            assert.match(file.file,/^AILIS-[a-zA-Z0-9.-]+$/);
+            assert.match(file.file,/^AILIS-[a-zA-Z0-9._-]+$/);
             const hash=createHash('sha256');
             for await(const buf of fs.createReadStream(file.file)) hash.update(buf);
             assert.equal(hash.digest('hex'),file.sha256);
@@ -94,7 +94,7 @@ jobs:
         id: display
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libfuse2 xvfb xauth dbus-x11
+          sudo apt-get install -y libfuse2 xvfb xauth dbus-x11 openbox
           df -h .
       - name: Extract archive to a path containing Unicode and spaces and launch its executable
         if: steps.display.outcome == 'success'
