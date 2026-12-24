@@ -30,7 +30,9 @@ The chat keeps the full answer. With speech enabled, the character can deliver a
 | [GAIA validation](docs/evaluation.md) | **89.09%** | 147 / 165 correct after offline answer review |
 | [LoCoMo regular QA](docs/evaluation-locomo-20261218.md) | **85.39%** | 1,315 / 1,540 correct, blind grading |
 | [Agents’ Last Exam](docs/evaluation-ale-20261012.md) | 49.35 / 100 | Historical run: mean reward on 98 Docker tasks, including partial credit |
-| Terminal-Bench 2.1 | 74.71% | Historical run: 65 passes out of 87 valid tasks (89 attempted) |
+| Terminal-Bench 2.1 | **89.74%** | 70 / 78 tasks passed (7 test failures, 1 timeout) |
+
+We excluded 11 of 89 Terminal-Bench tasks for safety. We retried infrastructure failures and counted the first valid result per task, treating timeouts as failures. Only `video-processing` used a 1,408 MiB Node.js old-space limit. Its container limit stayed at 2 GiB.
 
 GAIA cached **95.38%** of input tokens (71,048,685 / 74,486,498). These are project runs, not official rankings or tests of the 1.8 installers. The earlier GAIA result (94 / 122) covered only a subset and used a different evaluation setup. [Reproduction and limitations](evals/gaia-v3/README.md)
 
