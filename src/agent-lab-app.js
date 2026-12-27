@@ -519,7 +519,13 @@ async function runTask({ stepMode = false } = {}) {
         if (selectedRunId) {
             await loadAnalysis(selectedRunId, { silent: true });
         }
-        setStatus(analysis?.summary?.debugPaused ? '第一个断点已命中，可以分析后继续下一轮。' : '任务运行完成。');
+        if (analysis?.summary?.status === 'needs_approval') {
+            setStatus('任务正在等待用户审批。');
+        } else if (analysis?.summary?.debugPaused) {
+            setStatus('第一个断点已命中，可以分析后继续下一轮。');
+        } else {
+            setStatus('任务运行完成。');
+        }
     } catch (error) {
         setStatus(`运行失败：${error.message || error}`);
     } finally {
