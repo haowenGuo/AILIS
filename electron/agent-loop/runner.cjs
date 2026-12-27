@@ -1193,7 +1193,7 @@ function buildAgentDecisionLowLatencyPayload(payload = {}, { settings = {}, requ
     const defaultMaxTokens = taskRoutePending
         ? TASK_ROUTE_MAX_OUTPUT_TOKENS
         : localConstrainedProvider
-            ? 320
+            ? (payload.tools?.length ? 1024 : 320)
             : 0;
     const maxTokens = Number(
         (taskRoutePending
@@ -5146,8 +5146,14 @@ function isTerminalProviderDecisionError(decision = {}) {
     return decision?.status === 'provider_error' && isTerminalProviderErrorMessage(decision.error);
 }
 
+const NON_RETRYABLE_PROVIDER_FAILURES = new Set([
+    'cloud_upstream_auth', 'cloud_session_rejected', 'ollama_tools_unsupported',
+    'invalid_tool_history', 'tool_unavailable', 'invalid_tool_call', 'tool_call_required'
+]);
+
 function isTerminalAgentDecisionFailure(decision = {}) {
     const status = normalizeText(decision?.status).toLowerCase();
+    if (decision.providerFailure && NON_RETRYABLE_PROVIDER_FAILURES.has(status)) return true;
     const httpStatus = Number(decision?.httpStatus || decision?.statusCode || 0);
     if (isTerminalProviderDecisionError(decision)) {
         return true;
@@ -5180,6 +5186,13 @@ function isTerminalAgentDecisionFailure(decision = {}) {
 function describeTerminalAgentDecisionFailure(decision = {}) {
     const status = normalizeText(decision?.status, 'provider_error');
     const error = normalizeText(decision?.error, status);
+    if (decision.providerFailure && NON_RETRYABLE_PROVIDER_FAILURES.has(status)) {
+        return {
+            status: 'provider_error', intent: status, source: status, displayText: error,
+            nextAction: status.startsWith('cloud_') ? '稍后重试或联系 AILIS 服务器维护者'
+                : '请检查工具配置，或更换支持工具调用的模型后重试'
+        };
+    }
     if (Number(decision.httpStatus) === 429 && decision.details?.quotaCode) {
         return {
             status: 'provider_error',
@@ -6195,6 +6208,11 @@ function buildAgentDirectToolSpecs(
     });
     const nestedToolRouter = buildToolRouterFromModelVisibleSpecs(nestedToolSpecs, { limit });
     const directSpecialRouter = buildToolRouterFromModelVisibleSpecs(directSpecialSpecs);
+    // Ollama consumes function schemas directly. The JS exec wrapper and its
+    // process-local helpers are not additional native gateway capabilities.
+    if (isConstrainedLocalAgentProvider(requestContext.cliContractProvider)) {
+        return [...nestedToolRouter.modelVisibleSpecs(), ...directSpecialRouter.modelVisibleSpecs()];
+    }
     const nested = [...nestedToolRouter.modelVisibleSpecs()];
     if (gateway?.recallScope?.getStore() && isUnifiedAgentRole(resolveAgentRuntimeRole({}, requestContext)) &&
         resolveMemoryPolicy({}, requestContext) !== 'disabled') {
@@ -7038,9 +7056,19 @@ function buildLlmAgentDirectToolPrompt({
         'Never mention TaskAgent, subagent, worker, handoff, capsule, or internal orchestration to the user.',
         'Only call tools present in the current tools array. Do not mention tool schemas, runtime state, prompt rules, or orchestration details in an ordinary conversational reply.'
     ];
+    const toolInstructions = isConstrainedLocalAgentProvider(provider)
+        ? [
+              "You are AILIS. Answer ordinary conversation directly in the user's language.",
+              'When asked to act on the computer or inspect its current state, use the available native functions, not a simulated transcript. For shell commands use exec_command with a cmd string when available. Use tool_search for missing capabilities.',
+              'A plan, a tool search, an old answer or a pending approval is not execution. Report observations only from actual tool results for this request. If unsuccessful or unavailable, say what you could not verify. Never invent output.',
+              'Current request tool receipts (name and transport status; check outputs before claiming success): ' +
+                  JSON.stringify(stepResults.map(step => ({ name: step.tool, ok: step.response?.ok === true }))),
+              responseProtocolInstruction
+          ].join('\n')
+        : resolveCodexNativeInstructions(model);
     const instructions = unifiedMode
         ? [
-              resolveCodexNativeInstructions(model),
+              toolInstructions,
               '',
               '## AILIS identity and conversation',
               'You are AILIS (爱丽丝). Use the AILIS persona and current interaction preferences supplied in this Session for personality, tone, and forms of address. Personality changes tone, never facts, permissions, or evidence.',
@@ -7052,7 +7080,7 @@ function buildLlmAgentDirectToolPrompt({
               responseProtocolInstruction
           ].join('\n')
         : taskAgentMode
-        ? resolveCodexNativeInstructions(model)
+        ? toolInstructions
         : [
               AILIS_SYSTEM_PROMPT,
               '',
@@ -7401,7 +7429,7 @@ function responseItemForDirectToolCall(toolCall = {}, fallbackCallId = '') {
 }
 
 function isRetryableModelTransportFailure(response = {}) {
-    if (response.ok === true || response.aborted === true) return false;
+    if (response.ok === true || response.aborted === true || NON_RETRYABLE_PROVIDER_FAILURES.has(response.code)) return false;
     const status = Number(response.status || 0);
     if ([400, 401, 403, 422, 429].includes(status)) return false;
     if ([408, 502, 503, 504].includes(status)) return true;
@@ -7959,6 +7987,9 @@ async function callLlmReviewer(settings, { message, plan, stepResults, verificat
         usage: response.usage || null
     };
 }
+
+// Only the desktop Lab IPC can attach this in-process capability, never JSON/RPC.
+const LAB_APPROVAL = Symbol('agentLabApproval');
 
 class AILISAgentRunner {
     constructor(options = {}) {
@@ -8544,7 +8575,7 @@ class AILISAgentRunner {
     findPendingAgentApprovalForSession(sessionId) {
         this.pruneExpiredAgentApprovals();
         const entries = [...this.pendingAgentApprovals.values()]
-            .filter((approval) => approval.sessionId === sessionId)
+            .filter((approval) => !approval.lab && approval.sessionId === sessionId)
             .sort((a, b) => b.createdAt - a.createdAt);
         return entries[0] || null;
     }
@@ -8595,6 +8626,7 @@ class AILISAgentRunner {
     }
 
     buildPendingAgentApproval({
+        runId, requestContext, dryRun,
         message,
         sessionId,
         settings,
@@ -8620,6 +8652,9 @@ class AILISAgentRunner {
             : [];
         return {
             approvalId: randomUUID(),
+            ...(requestContext?.source === 'agent-analysis-lab' && runId ? {
+                lab: { runId, dryRun: dryRun === true, stepMode: requestContext.agentLabStepMode === true }
+            } : {}),
             sessionId,
             message,
             createdAt: Date.now(),
@@ -9617,6 +9652,8 @@ class AILISAgentRunner {
                 request,
                 requestContext,
                 directToolSpecs,
+                requireToolAction: isConstrainedLocalAgentProvider(decisionSettings.provider) &&
+                    !stepResults.length && (request.requireToolAction === true || requestContext.requireToolAction === true),
                 stepResults
             });
             const promptCacheKey = buildAgentPromptCacheKey(
@@ -10760,6 +10797,7 @@ class AILISAgentRunner {
                 if (batchCanBePersistedForApproval) {
                     const pendingApproval = this.storePendingAgentApproval(
                         this.buildPendingAgentApproval({
+                            runId, requestContext, dryRun,
                             message,
                             sessionId,
                             settings,
@@ -11167,6 +11205,7 @@ class AILISAgentRunner {
             if (dryRun || (!approved && (policyDecision?.needsApproval || agentStepNeedsConfirmation(step)))) {
                 const pendingApproval = this.storePendingAgentApproval(
                     this.buildPendingAgentApproval({
+                        runId, requestContext, dryRun,
                         message,
                         sessionId,
                         settings,
@@ -11424,6 +11463,7 @@ class AILISAgentRunner {
             if (!stepResult.response?.ok && stepResult.response?.status === 'needs_approval') {
                 const pendingApproval = this.storePendingAgentApproval(
                     this.buildPendingAgentApproval({
+                        runId, requestContext, dryRun,
                         message,
                         sessionId,
                         settings,
@@ -11470,6 +11510,55 @@ class AILISAgentRunner {
 
     }
 
+    getLabApproval(runId, sessionId) {
+        this.pruneExpiredAgentApprovals();
+        const pending = [...this.pendingAgentApprovals.values()].find(p =>
+            p.lab && p.lab.runId === runId && p.sessionId === sessionId);
+        if (!pending) return null;
+        return {
+            runId, sessionId, approvalId: pending.approvalId, expiresAt: pending.expiresAt,
+            dryRun: pending.lab.dryRun,
+            steps: pending.pendingSteps.map(({ tool, args }) => ({ tool, args: sanitizePendingForDisk(args) }))
+        };
+    }
+
+    async decideLabApproval({ runId, sessionId, approvalId, decision }, llmSettings) {
+        const pending = this.pendingAgentApprovals.get(approvalId);
+        if (!pending?.lab || pending.lab.runId !== runId || pending.sessionId !== sessionId ||
+            isPlanExpired(pending) || !['approve', 'deny'].includes(decision) ||
+            (pending.lab.dryRun && decision === 'approve')) {
+            return this.unavailableApproval(runId, sessionId);
+        }
+        if (decision === 'deny') {
+            this.deletePendingAgentApproval(approvalId, 'lab_approval_denied');
+            if (this.pendingStoreStatus !== 'saved') {
+                this.pendingAgentApprovals.set(approvalId, pending);
+                return this.unavailableApproval(runId, sessionId, 'approval_store_error');
+            }
+            const status = 'cancelled';
+            const runtime = this.gateway.runtime;
+            if (runtime?.recordLabApproval) {
+                await runtime.recordLabApproval({ runId, sessionId, approvalId, decision });
+                await runtime.completeRun(runId, { status, ok: false, displayText: '已结束，未执行待审批操作。' });
+            }
+            await this.gateway.appendAudit?.({ type: 'agent.run', runId, status, ok: false,
+                args: { sessionId, message: pending.message, deniedApprovalId: approvalId },
+                resultPreview: '已结束，未执行待审批操作。' });
+            this.gateway.emitGatewayEvent?.('agent.run.finished', { runId, sessionId, status, ok: false });
+            return { ok: true, runId, sessionId, status };
+        }
+        return this.gateway.runAgent({
+            [LAB_APPROVAL]: pending, runId, sessionId, approvalId, confirmed: true,
+            message: pending.message, llmSettings, maxAgentSteps: pending.maxSteps,
+            agentLoop: 'llm', planner: 'llm', debugBreakAfterRound: pending.lab.stepMode,
+            context: {
+                source: 'agent-analysis-lab', sessionId, sessionKey: sessionId,
+                maxAgentSteps: pending.maxSteps, agentLabStepMode: pending.lab.stepMode,
+                approved: false, autoConfirm: false, approvalPolicy: 'on-request', confirmationPolicy: 'manual'
+            }
+        });
+    }
+
     unavailableApproval(runId, sessionId, status = 'approval_unavailable') {
         const displayText = status === 'approval_store_error'
             ? '审批状态未能保存，本次没有执行工具。请检查存储后重试。'
@@ -11480,7 +11569,8 @@ class AILISAgentRunner {
 
     async executePendingAgentApproval({ request, pendingApproval, sessionId, requestContext, startedAt, runId }) {
         const hosted = requestContext.hostedRuntime === true;
-        if (hosted && (pendingApproval.sessionId !== sessionId ||
+        const scoped = hosted || Boolean(pendingApproval.lab);
+        if (scoped && (pendingApproval.sessionId !== sessionId ||
             this.pendingAgentApprovals.get(pendingApproval.approvalId) !== pendingApproval)) {
             return this.unavailableApproval(runId, sessionId);
         }
@@ -11515,7 +11605,7 @@ class AILISAgentRunner {
         // Profiles live in a process-local LRU. A confirmation may be delivered
         // to a different worker, so re-derive the authorized surface before
         // consuming the ticket, even if a previous tenant warmed this cache.
-        if (hosted) {
+        if (scoped) {
             const approvedSteps = pendingApproval.pendingSteps?.length
                 ? pendingApproval.pendingSteps : [pendingApproval.nextStep];
             const profileIds = approvedSteps.map(step => step?.codeModeProfileId).filter(Boolean);
@@ -11524,6 +11614,7 @@ class AILISAgentRunner {
                     stepResults: pendingApproval.stepResults || [],
                     requestContext: {
                         ...requestContext,
+                        cliContractProvider: pendingApproval.settings?.provider,
                         agentRole: resolveAgentRuntimeRole(request, requestContext),
                         taskCompactPrompt: looksLikeArtifactAnswerQuestion({
                             message: pendingApproval.message,
@@ -11547,7 +11638,10 @@ class AILISAgentRunner {
         const runtime = this.gateway.runtime;
         let runtimeStarted = false;
         if (runtime) {
-            if (!runtime.runs?.has(runId)) {
+            if (pendingApproval.lab && runtime.recordLabApproval) {
+                await runtime.recordLabApproval({ runId, sessionId,
+                    approvalId: pendingApproval.approvalId, decision: 'approve' });
+            } else if (!runtime.runs?.has(runId)) {
                 await runtime.startRun({
                     runId,
                     sessionId,
@@ -11606,7 +11700,7 @@ class AILISAgentRunner {
                 : [pendingApproval.nextStep]
         ).filter(Boolean);
         const step = pendingSteps[0];
-        if (!hosted) this.deletePendingAgentApproval(pendingApproval.approvalId, 'pending_agent_approval_confirmed');
+        if (!scoped) this.deletePendingAgentApproval(pendingApproval.approvalId, 'pending_agent_approval_confirmed');
 
         const events = Array.isArray(pendingApproval.events) ? pendingApproval.events.slice() : [];
         const stepResults = Array.isArray(pendingApproval.stepResults) ? pendingApproval.stepResults.slice() : [];
@@ -11728,10 +11822,10 @@ class AILISAgentRunner {
         }
 
         return await this.runLlmAgentLoop({
-            request: hosted ? { ...request, confirmed: false, approved: false, autoConfirm: false } : request,
+            request: scoped ? { ...request, confirmed: false, approved: false, autoConfirm: false } : request,
             message: pendingApproval.message,
             sessionId,
-            requestContext: hosted
+            requestContext: scoped
                 ? { ...requestContext, approved: false, autoConfirm: false, confirmationPolicy: 'on-request' }
                 : requestContext,
             startedAt,
@@ -11741,7 +11835,7 @@ class AILISAgentRunner {
             initialStepResults: stepResults,
             initialContextManagerCheckpoint: resumedContextManagerCheckpoint,
             startIteration: Number(pendingApproval.iteration || 0) + 1,
-            approvedForRun: !hosted,
+            approvedForRun: !scoped,
             settingsOverride: effectiveSettings
         });
     }
@@ -11803,7 +11897,7 @@ class AILISAgentRunner {
                   request.confirmApprovalId || request.approvalId || requestContext.confirmApprovalId || requestContext.approvalId
               );
         const confirmedByMessage = !resume && !unrestrictedTaskAgent && isConfirmationMessage(message);
-        const cancelPendingByMessage = !resume && !unrestrictedTaskAgent && isCancelMessage(message);
+        const cancelPendingByMessage = !request[LAB_APPROVAL] && !resume && !unrestrictedTaskAgent && isCancelMessage(message);
         const pendingAgentApproval =
             explicitApprovalId
                 ? this.pendingAgentApprovals.get(explicitApprovalId)
@@ -11817,6 +11911,11 @@ class AILISAgentRunner {
                     ? this.findPendingPlanForSession(sessionId)
                     : null;
 
+        if ((request[LAB_APPROVAL] || pendingAgentApproval?.lab) &&
+            (!pendingAgentApproval?.lab || request[LAB_APPROVAL] !== pendingAgentApproval ||
+                pendingAgentApproval.sessionId !== sessionId || pendingAgentApproval.lab.runId !== runId)) {
+            return this.unavailableApproval(runId, sessionId);
+        }
         if (requestContext.hostedRuntime === true && explicitApprovalId &&
             (!pendingAgentApproval || pendingAgentApproval.sessionId !== sessionId)) {
             return this.unavailableApproval(runId, sessionId);

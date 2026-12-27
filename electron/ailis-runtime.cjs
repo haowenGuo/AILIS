@@ -857,6 +857,22 @@ class AILISRuntime {
         return run;
     }
 
+    async recordLabApproval({ runId, sessionId, approvalId, decision }) {
+        // A paused turn is already closed. Continue its journal instead of
+        // emitting another thread.started / user message with sequence 1.
+        if (!this.runs.has(runId)) {
+            const transcriptPath = this.resolveRunPath(runId, sessionId);
+            const text = await fsp.readFile(transcriptPath, 'utf8');
+            const last = parseJsonLine(text.trimEnd().split('\n').at(-1));
+            if (last?.runId !== runId || last?.sessionId !== sessionId || !Number.isInteger(last.seq)) {
+                throw new Error('审批记录与当前任务不匹配，未执行操作。');
+            }
+            this.runs.set(runId, { runId, sessionId, transcriptPath, startedAt: Date.now(), seq: last.seq });
+        }
+        await this.appendItem(runId, { type: 'approval.resolved', sessionId, status: decision,
+            payload: { approvalId, decision } });
+    }
+
     async appendItem(runId, item = {}) {
         const id = normalizeString(runId);
         if (!id) {

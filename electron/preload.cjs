@@ -296,6 +296,7 @@ contextBridge.exposeInMainWorld('ailisDesktop', {
         isSupported: true,
         listRuns: (payload) => ipcRenderer.invoke('ailis:agent-lab-runs', payload || {}),
         getRunAnalysis: (payload) => ipcRenderer.invoke('ailis:agent-lab-analysis', payload || {}),
+        decideApproval: (payload) => ipcRenderer.invoke('ailis:agent-lab-approval', payload || {}),
         runTask: (payload) => ipcRenderer.invoke('ailis:agent-lab-run', payload || {}),
         continueTask: (payload) => ipcRenderer.invoke('ailis:agent-lab-continue', payload || {}),
         interruptTask: (payload) => ipcRenderer.invoke('ailis:agent-lab-interrupt', payload || {})
