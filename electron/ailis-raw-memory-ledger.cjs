@@ -3,6 +3,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { SerialWriteQueue } = require('./ailis-async-writes.cjs');
+const { readRef, scanLines } = require('./ailis-transcript-codec.cjs');
 
 const RAW_MEMORY_LEDGER_VERSION = 1;
 const INDEX_CHECKPOINT_VERSION = 1;
@@ -189,6 +190,7 @@ class AILISRawMemoryLedger {
         this.workspaceRoot = path.resolve(options.workspaceRoot || process.cwd());
         this.rootDir = path.resolve(options.rootDir || path.join(this.workspaceRoot, '.ailis-state', 'raw-memory'));
         this.entriesDir = path.join(this.rootDir, 'entries');
+        this.transcriptRoot = options.transcriptDir && path.resolve(options.transcriptDir);
         this.indexPath = path.join(this.rootDir, 'index.json');
         this.lastError = '';
         this.lastIndexError = '';
@@ -405,23 +407,47 @@ class AILISRawMemoryLedger {
         return this.appendEntryAsync(this.buildChatTurnEntry(turn));
     }
 
-    buildRuntimeItemEntry(transcriptItem = {}) {
+    bindTranscriptRoot(directory) {
+        this.transcriptRoot = path.resolve(directory);
+    }
+
+    restoreRuntimeEntry(entry, cache) {
+        if (entry.type !== 'agent.transcript.item' || entry.source !== 'agent_runtime') return;
+        const stub = entry.payload;
+        const ref = stub?.transcriptRefV1;
+        if (!ref) return; // Historical full event.
+        if (!/^[A-Za-z0-9_.-]{1,120}$/.test(ref.folder) || /^\.{1,2}$/.test(ref.folder) ||
+            !/^[A-Za-z0-9_.-]{1,120}\.jsonl$/.test(ref.file)) throw Error('Invalid transcript reference');
+        const root = fs.realpathSync(this.transcriptRoot || path.join(this.rootDir, '..', 'transcripts'));
+        const file = fs.realpathSync(path.join(root, ref.folder, ref.file));
+        if (path.dirname(path.dirname(file)) !== root) throw Error('Invalid transcript path');
+        const item = readRef(file, ref, cache);
+        if (item.id !== stub.id || item.seq !== stub.seq || item.type !== stub.type ||
+            item.runId !== entry.runId || item.sessionId !== entry.sessionId) {
+            throw Error('Transcript identity mismatch');
+        }
+        entry.payload = item;
+    }
+
+    buildRuntimeItemEntry(transcriptItem = {}, ref) {
         return {
             type: 'agent.transcript.item',
             source: 'agent_runtime',
             sessionId: transcriptItem.sessionId || 'main',
             runId: transcriptItem.runId || '',
             category: 'agent',
-            payload: transcriptItem
+            payload: ref && ref.bytes <= 96 * 1024 * 1024 ? {
+                id: transcriptItem.id, seq: transcriptItem.seq, type: transcriptItem.type, transcriptRefV1: ref
+            } : transcriptItem
         };
     }
 
-    recordRuntimeItem(transcriptItem) {
-        return this.appendEntry(this.buildRuntimeItemEntry(transcriptItem));
+    recordRuntimeItem(transcriptItem, ref) {
+        return this.appendEntry(this.buildRuntimeItemEntry(transcriptItem, ref));
     }
 
-    recordRuntimeItemAsync(transcriptItem) {
-        return this.appendEntryAsync(this.buildRuntimeItemEntry(transcriptItem));
+    recordRuntimeItemAsync(transcriptItem, ref) {
+        return this.appendEntryAsync(this.buildRuntimeItemEntry(transcriptItem, ref));
     }
 
     listEntryFiles(strict = false) {
@@ -440,7 +466,7 @@ class AILISRawMemoryLedger {
         return require('./ailis-curation-reader.cjs').readCurationPage(this.entriesDir, options);
     }
 
-    replay(options = {}) {
+    replayQuery(options) {
         const sessionId = normalizeString(options.sessionId);
         const runId = normalizeString(options.runId);
         const type = normalizeString(options.type);
@@ -456,6 +482,69 @@ class AILISRawMemoryLedger {
             MAX_REPLAY_LIMIT
         );
         const entries = [];
+        const add = (entry) => {
+            if (!entry) {
+                return;
+            }
+            if (sessionId && entry.sessionId !== sessionId) {
+                return;
+            }
+            if (runId && entry.runId !== runId) {
+                return;
+            }
+            if (type && entry.type !== type) {
+                return;
+            }
+            if (source && entry.source !== source) {
+                return;
+            }
+            if (since && (sinceExclusive && !afterId
+                ? String(entry.iso || '') <= since
+                : String(entry.iso || '') < since)) {
+                return;
+            }
+            if (until && String(entry.iso || '') > until) {
+                return;
+            }
+            entries.push(includePayload ? entry : {
+                id: entry.id,
+                iso: entry.iso,
+                type: entry.type,
+                source: entry.source,
+                sessionId: entry.sessionId,
+                runId: entry.runId,
+                category: entry.category
+            });
+        };
+        const page = () => {
+            entries.sort(compareIso);
+            let cursorFilteredEntries = entries;
+            if (since && afterId) {
+                const cursorIndex = entries.findIndex((entry) =>
+                    String(entry.iso || '') === since && String(entry.id || '') === afterId
+                );
+                cursorFilteredEntries = cursorIndex >= 0
+                    ? entries.slice(cursorIndex + 1)
+                    : entries.filter((entry) => String(entry.iso || '') > since);
+            }
+            const selectedEntries = tail
+                ? cursorFilteredEntries.slice(-limit)
+                : cursorFilteredEntries.slice(0, limit);
+            return {
+                ok: true,
+                status: 'ok',
+                rootDir: this.rootDir,
+                count: cursorFilteredEntries.length,
+                limit,
+                tail,
+                entries: selectedEntries
+            };
+        };
+        return { add, page, includePayload };
+    }
+
+    replay(options = {}) {
+        const query = this.replayQuery(options);
         for (const filePath of this.listEntryFiles()) {
             // Legacy synchronous diagnostics must fail safely on large archives.
             // Background curation uses readCurationPage instead.
@@ -464,66 +553,59 @@ class AILISRawMemoryLedger {
             }
             const text = fs.readFileSync(filePath, 'utf8');
             for (const line of text.split(/\r?\n/)) {
-                if (!line) {
-                    continue;
-                }
-                const entry = parseJsonLine(line);
-                if (!entry) {
-                    continue;
-                }
-                if (sessionId && entry.sessionId !== sessionId) {
-                    continue;
-                }
-                if (runId && entry.runId !== runId) {
-                    continue;
-                }
-                if (type && entry.type !== type) {
-                    continue;
-                }
-                if (source && entry.source !== source) {
-                    continue;
-                }
-                if (since && (sinceExclusive && !afterId
-                    ? String(entry.iso || '') <= since
-                    : String(entry.iso || '') < since)) {
-                    continue;
-                }
-                if (until && String(entry.iso || '') > until) {
-                    continue;
-                }
-                entries.push(includePayload ? entry : {
-                    id: entry.id,
-                    iso: entry.iso,
-                    type: entry.type,
-                    source: entry.source,
-                    sessionId: entry.sessionId,
-                    runId: entry.runId,
-                    category: entry.category
-                });
+                if (line) query.add(parseJsonLine(line));
             }
         }
-        entries.sort(compareIso);
-        let cursorFilteredEntries = entries;
-        if (since && afterId) {
-            const cursorIndex = entries.findIndex((entry) =>
-                String(entry.iso || '') === since && String(entry.id || '') === afterId
-            );
-            cursorFilteredEntries = cursorIndex >= 0
-                ? entries.slice(cursorIndex + 1)
-                : entries.filter((entry) => String(entry.iso || '') > since);
+        const result = query.page();
+        if (query.includePayload) {
+            const cache = {};
+            for (const entry of result.entries) this.restoreRuntimeEntry(entry, cache);
         }
-        const selectedEntries = tail
-            ? cursorFilteredEntries.slice(-limit)
-            : cursorFilteredEntries.slice(0, limit);
-        return {
-            ok: true,
-            status: 'ok',
-            rootDir: this.rootDir,
-            count: cursorFilteredEntries.length,
-            limit,
-            tail,
-            entries: selectedEntries
-        };
+        return result;
+    }
+
+    // Desktop and HTTP replay: collect only headers and offsets, even for
+    // pre-index archives. Never materialize unrelated payloads.
+    async replayPage(options = {}) {
+        const query = this.replayQuery(options);
+        const ranges = new WeakMap();
+        for (const file of this.listEntryFiles(true)) {
+            await scanLines(file, () => false, (line, header, at, bytes) => {
+                const entry = header || parseJsonLine(line);
+                if (!entry || typeof entry !== 'object') return;
+                if (query.includePayload) ranges.set(entry, { file, at, bytes });
+                query.add(entry);
+            });
+        }
+        const result = query.page();
+        if (!query.includePayload) return result;
+        const cache = { budget: 64 * 1024 * 1024 };
+        let fd, file;
+        try {
+            for (const [i, header] of result.entries.entries()) {
+                const range = ranges.get(header);
+                if (range.file !== file) {
+                    await fd?.close();
+                    fd = await fsp.open(range.file, 'r');
+                    file = range.file;
+                }
+                cache.budget -= range.bytes;
+                if (cache.budget < 0) throw Error('raw_replay_requires_paging: reduce limit');
+                const bytes = Buffer.allocUnsafe(range.bytes);
+                for (let pos = 0; pos < bytes.length;) {
+                    const part = await fd.read(bytes, pos, bytes.length - pos, range.at + pos);
+                    if (!part.bytesRead) throw Error('Truncated raw memory entry');
+                    pos += part.bytesRead;
+                }
+                const entry = JSON.parse(bytes.toString('utf8'));
+                if (entry.id !== header.id || entry.iso !== header.iso) throw Error('Raw memory changed during replay');
+                this.restoreRuntimeEntry(entry, cache);
+                result.entries[i] = entry;
+            }
+        } finally {
+            await fd?.close();
+        }
+        return result;
     }
 
     getStatus() {

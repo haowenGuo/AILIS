@@ -124,7 +124,10 @@ export class ChatTTSSystem {
         const api = window.ailisDesktop.tasks;
         this.hostSeenMessages = new Set();
         this.hostProactiveRuns = new Set();
-        const display = async (event, replay = false) => {
+        // The desktop journal owns the visible conversation. The pet needs
+        // history and cue state, not another Markdown tree in its hidden UI.
+        const hiddenPet = Boolean(this.messageListEl.closest?.('.pet-hidden-ui'));
+        const display = (event, replay = false) => {
             if (event.sessionId !== this.sessionId) return;
             if (event.type === 'run.add' && event.run?.kind === 'proactive') this.hostProactiveRuns.add(event.run.id);
             if (event.type === 'storage-error') { this.setBusy(true); this.proactiveCompanion.stop(); this.stopLingeringSpeech('host-storage-error'); return; }
@@ -140,13 +143,17 @@ export class ChatTTSSystem {
             this.hostSeenMessages.add(item.id);
             this.messageHistory.push({ role: item.kind, content: item.text, attachments: item.attachments || [], source: event.proactive || this.hostProactiveRuns.has(event.runId) ? 'proactive_companion' : '', createdAt: new Date().toISOString() });
             if (item.kind === 'user') {
-                this.addUserMessage(item.text);
+                if (!hiddenPet) this.addUserMessage(item.text);
                 if (!replay) { this.proactiveCompanion.stop(); this.proactiveCompanion.noteUserTurn(); }
             }
             else if (item.status === 'final') {
+                if (hiddenPet && replay) return;
                 const payload = toAssistantPayload(item.text, { speechText: item.speechText, surface: item.surface });
-                const element = this.createAIMessage();
-                this.updateMessageContent(element, payload.display_text, 'markdown');
+                const element = hiddenPet ? document.createElement('div') : this.createAIMessage();
+                if (hiddenPet) {
+                    element.dataset.messageId = item.id;
+                    element.__ailisMessageContent = payload.display_text;
+                } else this.updateMessageContent(element, payload.display_text, 'markdown');
                 if (!replay) this.startCommittedBubbleSpeech(payload, element, null);
             }
             // UI cache only: never write this projection to the model Session or legacy history.
@@ -156,7 +163,7 @@ export class ChatTTSSystem {
             this.sessionId = current.sessionId; localStorage.setItem('session_id', this.sessionId);
             this.stopLingeringSpeech('host-session-reload'); this.hostSeenMessages.clear(); this.hostProactiveRuns.clear(); this.messageHistory = []; this.messageListEl.replaceChildren();
             const snapshot = await api.snapshot({ sessionId: this.sessionId });
-            for (const run of snapshot.runs) for (const item of run.items) await display({ type: 'item', sessionId: this.sessionId, item, proactive: run.kind === 'proactive' }, true);
+            for (const run of snapshot.runs) for (const item of run.items) display({ type: 'item', sessionId: this.sessionId, item, proactive: run.kind === 'proactive' }, true);
             this.setBusy(Boolean(snapshot.activeRunId || snapshot.storageError || snapshot.runs.some(run => run.status === 'unknown')));
             this.historyRestored = true;
         };

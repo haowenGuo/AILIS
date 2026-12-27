@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const assert = require('node:assert/strict');
-const { AILISTaskInteraction } = require('../electron/ailis-task-interaction.cjs');
+const { AILISTaskInteraction, dispatchTaskEvent } = require('../electron/ailis-task-interaction.cjs');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ailis-task-native-'));
 app.setPath('userData', path.join(temp, 'profile')); app.disableHardwareAcceleration();
 let win, server, host;
@@ -22,17 +22,20 @@ app.whenReady().then(async () => {
     };
     gateway.interruptAgentRun = async () => ({ ok: true });
     host = new AILISTaskInteraction({ rootDir: path.join(temp, 'records'), gateway });
-    host.on('event', event => win?.webContents.send('ailis:task-event', event));
+    host.on('event', event => dispatchTaskEvent(win, null, event));
     ipcMain.on('ailis:get-preferences-sync', event => { event.returnValue = { uiLanguage: 'zh-CN', recognitionMode: 'manual', speechMode: 'off', taskInteractionPreview: false, taskInteractionEnabled: true }; });
     ipcMain.handle('ailis:get-current-window-state', () => ({ isMaximized: false }));
-    ipcMain.handle('ailis:task-snapshot', (_e, data) => host.snapshot(data.sessionId));
+    ipcMain.handle('ailis:task-snapshot', async (_e, data) => {
+        await host.prepare(data.sessionId);
+        return host.snapshotForIPC(data.sessionId, data.since);
+    });
     ipcMain.handle('ailis:task-current-session', (_e, data) => host.currentSession(data));
-    ipcMain.handle('ailis:task-session-list', () => host.sessionList());
+    ipcMain.handle('ailis:task-session-list', () => host.sessionListForIPC());
     ipcMain.handle('ailis:task-switch-session', (_e, data) => host.switchSession(data));
     ipcMain.handle('ailis:task-submit', (_e, data) => host.submit(data));
     ipcMain.handle('ailis:task-receipt', (_e, data) => host.receipt(data));
     ipcMain.handle('ailis:task-stop', (_e, data) => host.stop(data));
-    ipcMain.handle('ailis:task-resource', (_e, data) => host.readResource(data));
+    ipcMain.handle('ailis:task-resource', (_e, data) => host.readResourceForIPC(data));
     const root = path.resolve(__dirname, '../dist');
     server = http.createServer((req, res) => {
         const target = path.resolve(root, '.' + new URL(req.url, 'http://localhost').pathname);
@@ -85,8 +88,8 @@ app.whenReady().then(async () => {
     await until(() => document.querySelector('.task-activity[data-status="stopped"]')?.textContent === '已停止');
     assert.equal(await evaluate(() => document.querySelector('.task-status-strip').hidden), true);
     assert.equal(await evaluate(() => document.getElementById('chat-status').hidden), false);
-    assert.equal(await evaluate(() => document.getElementById('chat-subtitle').hidden), false);
-    assert.equal(await evaluate(() => document.getElementById('message-input').placeholder), '说点什么，让 AILIS 陪你聊聊');
+    assert.equal(await evaluate(() => document.getElementById('chat-subtitle')), null);
+    assert.equal(await evaluate(() => document.getElementById('message-input').placeholder), '和 AILIS 聊聊…');
     assert.equal(external, 0);
     await evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     fs.writeFileSync(path.join(temp, 'stopped.png'), (await win.webContents.capturePage()).toPNG());

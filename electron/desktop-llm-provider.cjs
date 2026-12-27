@@ -1,6 +1,8 @@
 const { withProviderDiagnostics, createProviderRequestTrace } = require('./ailis-provider-diagnostics.cjs');
 const AILIS_CLOUD_PROVIDER = 'ailis-cloud';
 const { CODEX_MODELS } = require('./cloud-models.cjs');
+const { getDesktopPlan } = require('./chatgpt-desktop.cjs');
+const { ASTRA, failure: planFailure } = require('./chatgpt-plan.cjs');
 const OPENAI_COMPATIBLE_PROVIDER = 'openai-compatible';
 const DEFAULT_PROVIDER = OPENAI_COMPATIBLE_PROVIDER;
 const DOUBAO_PROVIDER = 'doubao';
@@ -1352,10 +1354,27 @@ function buildProviderResult(settings, data, content, toolCalls = [], options = 
     };
 }
 
+// Only the desktop main process can read the local OS-encrypted device grant.
+function readCloudDeviceToken() {
+    const supplied = process.env.AILIS_CLOUD_DEVICE_TOKEN?.trim();
+    if (supplied) return supplied;
+    if (process.platform !== 'win32' || process.type !== 'browser' || !process.versions.electron) return '';
+    try {
+        const { app, safeStorage } = require('electron');
+        if (!app.isReady() || !safeStorage.isEncryptionAvailable()) return '';
+        const file = require('node:path').join(app.getPath('userData'), 'cloud-device.enc');
+        const value = safeStorage.decryptString(require('node:fs').readFileSync(file));
+        return /^[0-9a-f]{64}$/.test(value) ? value : '';
+    } catch {
+        // A missing or unreadable device grant must leave public models usable.
+        return '';
+    }
+}
+
 function cloudDeviceHeaders(settings) {
     if (settings.provider !== AILIS_CLOUD_PROVIDER ||
         normalizeBaseUrl(settings.baseUrl) !== DEFAULT_PROVIDER_BASE_URLS[AILIS_CLOUD_PROVIDER]) return {};
-    const token = process.env.AILIS_CLOUD_DEVICE_TOKEN?.trim();
+    const token = readCloudDeviceToken();
     return token ? { 'X-Ailis-Device-Token': token } : {};
 }
 
@@ -1555,6 +1574,23 @@ async function callOpenAiCompatible(settings, payload, messages) {
 
 const ailisCloudSessionCache = new Map();
 
+async function openPairedAstraBrowser(openExternal) {
+    const baseUrl = DEFAULT_PROVIDER_BASE_URLS[AILIS_CLOUD_PROVIDER];
+    const headers = cloudDeviceHeaders({ provider: AILIS_CLOUD_PROVIDER, baseUrl });
+    if (!headers['X-Ailis-Device-Token']) return false;
+    const endpoint = new URL('/api/llm/browser', baseUrl);
+    const response = await fetch(endpoint.href + '/ticket', {
+        method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) return false;
+    const { ticket } = await response.json();
+    if (!/^[A-Za-z0-9_-]{43}$/.test(ticket)) return false;
+    // A single-use fragment is consumed before /Test/ loads; never send the desktop key to a browser.
+    endpoint.hash = ticket;
+    await openExternal(endpoint.href);
+    return true;
+}
+
 async function listAilisCloudModels() {
     const baseUrl = DEFAULT_PROVIDER_BASE_URLS[AILIS_CLOUD_PROVIDER];
     const headers = cloudDeviceHeaders({ provider: AILIS_CLOUD_PROVIDER, baseUrl });
@@ -1637,7 +1673,41 @@ async function resolveAilisCloudSession(settings, payload = {}, { forceRefresh =
     return resolved;
 }
 
+async function callChatGPTPlan(plan, settings, payload, messages) {
+    const { planRequest, readResponse } = require('./chatgpt-responses.cjs');
+    const { chatMessagesToResponsesInput } = require('./codex-model-bridge.cjs');
+    // Plan usage accepts our local tool_search function but not the hosted
+    // tool_search protocol. Preserve all other native items (including images).
+    const converted = Array.isArray(payload.input)
+        ? { input: responseItemsToWireItems(payload.input).flatMap(item => {
+            if (!['tool_search_call', 'tool_search_output'].includes(item.type)) return [item];
+            return chatMessagesToResponsesInput(responseItemsToChatMessages({input:[item]})).input;
+        }), instructions:payload.instructions }
+        : chatMessagesToResponsesInput(messages);
+    const body = planRequest({ ...converted, model:settings.model,
+        tools:mapToolsForResponses(payload.tools), choice:resolveToolChoice(payload),
+        text:resolveResponsesTextFormat(payload), effort:resolvePayloadReasoningEffort(payload) });
+    const signal = AbortSignal.any([payload.abortSignal || payload.signal,
+        AbortSignal.timeout(normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs))].filter(Boolean));
+    const response = await plan.responses(body, signal);
+    const data = await readResponse(response, settings.model, delta => emitTextDelta(payload.onTextDelta, delta, {
+        provider:settings.provider, model:settings.model, transport:'chatgpt-plan'
+    }));
+    const output = extractResponsesOutput(data);
+    if (!output.content && !output.toolCalls.length) return {ok:false, code:'empty_response', error:'ChatGPT 没有返回可用内容。'};
+    return buildProviderResult(settings, data, output.content, output.toolCalls);
+}
+
 async function callAilisCloud(settings, payload, messages) {
+    const plan = getDesktopPlan();
+    if (plan && settings.model === ASTRA) {
+        try {
+            // Only existing owner installations keep their legacy route until they opt in.
+            if (plan.status().registered || !readCloudDeviceToken()) {
+                return await callChatGPTPlan(plan, settings, payload, messages);
+            }
+        } catch (error) { return planFailure(error); }
+    }
     const deadline = Date.now() + normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs);
     let session = await resolveAilisCloudSession(settings, payload);
     if (!session.ok) {
@@ -2713,6 +2783,8 @@ module.exports = {
     buildResponsesUrl,
     callDesktopLlmProvider,
     listAilisCloudModels,
+    openPairedAstraBrowser,
+    hasLegacyGrant: () => Boolean(readCloudDeviceToken()),
     compactDesktopLlmProvider,
     classifyFetchFailure,
     checkDesktopLlmProvider,

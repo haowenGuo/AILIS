@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { readRows } from '../electron/ailis-transcript-codec.cjs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
@@ -54,7 +55,7 @@ async function loadTaskSnapshot(sourceRoot, taskId) {
     );
     const snapshots = [];
     for (const transcriptFile of transcriptFiles) {
-        const items = await readJsonLines(transcriptFile);
+        const items = await readRows(transcriptFile, Infinity, { types: ['agent.context_snapshot'], strict: true });
         for (const item of items) {
             if (item?.type === 'agent.context_snapshot' && item?.payload?.model_input_request) {
                 snapshots.push({

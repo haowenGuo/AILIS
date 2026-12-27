@@ -35,6 +35,17 @@ test('Self Debugger opens a case, collects evidence, validates a repair, and app
         auditDir
     });
 
+    async function execute(args, context) {
+        const result = await runtime.executeTool('self_debugger', args, context);
+        if (result.details.schema !== 'ailis.tool_output_reference.v1') return result;
+        assert.equal(result.details.outputDelivery, 'artifact');
+        const log = await fs.readFile(runtime.outputStore.resolveLogPath(result.details.outputId));
+        assert.equal(log.length, result.details.originalBytes);
+        const full = JSON.parse(log.toString('utf8'));
+        assert.equal(full.details.status, result.details.status);
+        return full;
+    }
+
     try {
         await runtime.startRun({
             runId: 'self-debug-run',
@@ -52,7 +63,7 @@ test('Self Debugger opens a case, collects evidence, validates a repair, and app
             }
         });
 
-        const opened = await runtime.executeTool('self_debugger', {
+        const opened = await execute({
             action: 'open_case',
             bugReport: 'AILIS 读文件时返回旧行为，需要自我排查',
             affectedCapability: 'code',
@@ -65,7 +76,7 @@ test('Self Debugger opens a case, collects evidence, validates a repair, and app
         assert.equal(opened.details.status, 'completed');
         const caseId = opened.details.case.id;
 
-        const evidence = await runtime.executeTool('self_debugger', {
+        const evidence = await execute({
             action: 'collect_evidence',
             caseId,
             maxFileChars: 4000
@@ -77,7 +88,7 @@ test('Self Debugger opens a case, collects evidence, validates a repair, and app
         assert.ok(evidence.details.evidence.some((entry) => entry.type === 'transcript'));
         assert.ok(evidence.details.evidence.some((entry) => entry.type === 'source'));
 
-        const diagnosis = await runtime.executeTool('self_debugger', {
+        const diagnosis = await execute({
             action: 'diagnose',
             caseId,
             validationCommands: ['echo validated']
@@ -85,7 +96,7 @@ test('Self Debugger opens a case, collects evidence, validates a repair, and app
         assert.equal(diagnosis.details.status, 'completed');
         assert.ok(diagnosis.details.diagnosis.suspectedFiles.some((filePath) => filePath.endsWith('buggy.txt')));
 
-        const proposed = await runtime.executeTool('self_debugger', {
+        const proposed = await execute({
             action: 'propose_patch',
             caseId,
             candidateDiff: makePatch(),
@@ -94,20 +105,20 @@ test('Self Debugger opens a case, collects evidence, validates a repair, and app
         assert.equal(proposed.details.status, 'completed');
         assert.equal(proposed.details.nextAction, 'validate_patch');
 
-        const validated = await runtime.executeTool('self_debugger', {
+        const validated = await execute({
             action: 'validate_patch',
             caseId
         });
         assert.equal(validated.details.status, 'completed', JSON.stringify(validated.details.validation));
         assert.equal(await fs.readFile(path.join(workspaceRoot, 'buggy.txt'), 'utf8'), 'old behavior\n');
 
-        const blocked = await runtime.executeTool('self_debugger', {
+        const blocked = await execute({
             action: 'apply_patch',
             caseId
         });
         assert.equal(blocked.details.status, 'needs_approval');
 
-        const applied = await runtime.executeTool('self_debugger', {
+        const applied = await execute({
             action: 'apply_patch',
             caseId,
             approved: true

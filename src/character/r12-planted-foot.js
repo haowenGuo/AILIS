@@ -1,3 +1,5 @@
+import {r12StageVao} from './r12-mesh-cache.js';
+
 // The original illustration stays intact. These are its UV scanlines,
 // measured from the first plain row below the laces to the sole. Both
 // silhouettes have the same cut but sample their own painted highlights.
@@ -240,14 +242,13 @@ void main(){
     const neckline=gl.getUniformLocation(program,'neckline');
     const notch=gl.getUniformLocation(program,'notch');
     const tailoredSkirt=gl.getUniformLocation(program,'tailoredSkirt');
-    const buffer=gl.createBuffer(),triangles=gl.createBuffer();
+    const buffer=gl.createBuffer(),topologies=new Map();
     const vao=gl.createVertexArray(),textures=new Map();
     // Desktop outfits decode only after explicit selection. Read the live
     // atlas map on upload, including the second outfit loaded after startup.
-    let capacity=0,lastIndices;
+    let capacity=0;
     const prev=gl.getParameter(gl.VERTEX_ARRAY_BINDING),bound=gl.getParameter(gl.ARRAY_BUFFER_BINDING);
     gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,triangles);
     gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0,2,gl.FLOAT,false,20,0);
@@ -274,7 +275,7 @@ void main(){
     }
     return {
         draw(renderer,mesh,alpha){
-            const previous=gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+            const previous=renderer[r12StageVao] ?? gl.getParameter(gl.VERTEX_ARRAY_BINDING);
             gl.bindVertexArray(vao);
             gl.useProgram(program);
             gl.disable(gl.CULL_FACE);
@@ -293,10 +294,14 @@ void main(){
                 capacity=mesh.vertices.byteLength;
                 gl.bufferData(gl.ARRAY_BUFFER,capacity,gl.DYNAMIC_DRAW);
             }
-            if(mesh.indices!==lastIndices){
-                gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh.indices,gl.DYNAMIC_DRAW);
-                lastIndices=mesh.indices;
-            }
+            // Left/right alternate every frame; one lastIndices slot never hits.
+            let index=topologies.get(mesh.indices);
+            if(!index){
+                index=gl.createBuffer();
+                topologies.set(mesh.indices,index);
+                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index);
+                gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh.indices,gl.STATIC_DRAW);
+            } else gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index);
             gl.bufferSubData(gl.ARRAY_BUFFER,0,mesh.vertices);
             gl.drawElements(gl.TRIANGLES,mesh.indices.length,gl.UNSIGNED_SHORT,0);
             gl.bindVertexArray(previous);
@@ -305,7 +310,8 @@ void main(){
         dispose(){
             for(const atlas of textures.values())gl.deleteTexture(atlas);
             gl.deleteBuffer(buffer);
-            gl.deleteBuffer(triangles);
+            for(const index of topologies.values())gl.deleteBuffer(index);
+            topologies.clear();
             gl.deleteVertexArray(vao);
             gl.deleteProgram(program);
         }

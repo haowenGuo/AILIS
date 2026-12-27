@@ -46,6 +46,7 @@
     "model/WarmThanks.motion3.json": "a80b0341ca052d3cc1eca8cc70167e73e9cc94e35d90f24fc39f5edb7eb5b48e",
     "model/SoftCheer.motion3.json": "a13dfb0446e51db27562332f08b79b80f27daf1df3dfcaf7709b352b0e44b34d",
     "model/Yawn.motion3.json": "e446bf3265dbddc27376c776bcf3b9745c9825efe7b31e48615908a77f845df5",
-    "model/FormalBow.motion3.json": "78e1386a19115264bae825b66aac5ff5aee90d10e3da5f0f07a71d283770cdc9"
+    "model/FormalBow.motion3.json": "78e1386a19115264bae825b66aac5ff5aee90d10e3da5f0f07a71d283770cdc9",
+    "runtime/motions.f32": "1494168ff73bd301ba1ab0173a0cc22e0a033051dd1c70ba73620f5cb206d4ad"
   }
 }

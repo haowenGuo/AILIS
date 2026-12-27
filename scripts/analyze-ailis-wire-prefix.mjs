@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { readRows } from '../electron/ailis-transcript-codec.cjs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
@@ -100,10 +101,7 @@ const runs = [];
 
 for (const rawSpec of options.transcripts) {
     const spec = transcriptSpec(rawSpec);
-    const records = (await fs.readFile(path.resolve(spec.filePath), 'utf8'))
-        .split(/\r?\n/)
-        .filter(Boolean)
-        .map(JSON.parse);
+    const records = await readRows(path.resolve(spec.filePath), Infinity, { strict: true });
     const callByIteration = new Map(
         records
             .filter((record) => record.type === 'agent.llm_call')

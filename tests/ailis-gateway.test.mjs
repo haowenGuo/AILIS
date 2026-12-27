@@ -77,7 +77,9 @@ test('AILIS Gateway exposes Codex-style exec continuation and workspace-safe abs
         const execution = await gateway.callTool({
             tool: 'exec_command',
             args: {
-                cmd: 'node -e "setTimeout(function(){console.log(\'CONTINUED_OK\')}, 500)"',
+                // Windows native exec clamps the first yield to at least 10 s.
+                // The child must still be running when we ask for a session.
+                cmd: `node -e "setTimeout(function(){console.log('CONTINUED_OK')}, ${process.platform === 'win32' ? 11500 : 500})"`,
                 yield_time_ms: 50,
                 max_output_tokens: 1000
             },

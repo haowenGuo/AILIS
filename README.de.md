@@ -1,8 +1,8 @@
 <div align="center">
   <img width="156" alt="AILIS" src="Resources/Emotes/ailis/wave.png">
-  <h1>AILIS · 1.8.0</h1>
+  <h1>AILIS · 1.8.2</h1>
   <p><strong>Ein KI-Begleiter zum Reden und Arbeiten auf dem Desktop.</strong></p>
-  <p><a href="https://github.com/haowenGuo/AILIS/releases/tag/v1.8.0"><strong>Herunterladen</strong></a> · <a href="docs/releases/v1.8.0.md">Versionshinweise</a> · <a href="docs/README.md">Handbuch</a></p>
+  <p><a href="https://github.com/haowenGuo/AILIS/releases/tag/v1.8.2"><strong>Herunterladen</strong></a> · <a href="docs/releases/v1.8.2.md">Versionshinweise</a> · <a href="docs/README.md">Handbuch</a></p>
   <p><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a></p>
 </div>
 

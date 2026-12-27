@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { readRows } from '../electron/ailis-transcript-codec.cjs';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -132,11 +133,9 @@ async function readTraceMetrics(auditDir, runId) {
     const llmCalls = [];
     let toolCalls = 0;
     for (const file of files) {
-        const content = await fs.readFile(file, 'utf8');
-        for (const line of content.split(/\r?\n/)) {
-            if (!line) continue;
-            let event;
-            try { event = JSON.parse(line); } catch { continue; }
+        for (const event of await readRows(file, Infinity, {
+            types: ['agent.context_snapshot', 'agent.llm_call', 'tool.call', 'tool.call.started']
+        })) {
             if (event.runId !== runId) continue;
             if (event.type === 'agent.context_snapshot') snapshots.push(event.payload || {});
             if (event.type === 'agent.llm_call') llmCalls.push(event.payload || {});

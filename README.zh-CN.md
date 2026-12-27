@@ -1,8 +1,8 @@
 <div align="center">
   <img width="156" alt="AILIS" src="Resources/Emotes/ailis/wave.png">
-  <h1>AILIS · 1.8.0</h1>
+  <h1>AILIS · 1.8.2</h1>
   <p><strong>住在桌面上的 AI 伙伴，能听你说话，也能帮你把事情做完。</strong></p>
-  <p><a href="https://github.com/haowenGuo/AILIS/releases/tag/v1.8.0"><strong>下载安装包</strong></a> · <a href="docs/releases/v1.8.0.md">版本说明</a> · <a href="docs/README.md">使用手册</a></p>
+  <p><a href="https://github.com/haowenGuo/AILIS/releases/tag/v1.8.2"><strong>下载安装包</strong></a> · <a href="docs/releases/v1.8.2.md">版本说明</a> · <a href="docs/README.md">使用手册</a></p>
   <p><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a></p>
 </div>
 
@@ -30,7 +30,9 @@
 | [GAIA 验证集](docs/evaluation.zh-CN.md) | **89.09%** | 正文离线复核后答对 147 / 165 题 |
 | [LoCoMo 常规问答](docs/evaluation-locomo-20261218.zh-CN.md) | **85.39%** | 独立盲评，答对 1,315 / 1,540 题 |
 | [Agents’ Last Exam](docs/evaluation-ale-20261012.md) | 49.35 / 100 | 历史成绩：98 道 Docker 任务的平均奖励，含部分得分 |
-| Terminal-Bench 2.1 | 74.71% | 历史成绩：共 89 题，87 题有效，其中 65 题通过 |
+| Terminal-Bench 2.1 | **89.74%** | 78 题中 70 题通过，7 题未通过测试，1 题超时 |
+
+Terminal-Bench 2.1 共 89 题，本次出于安全考虑排除 11 题。因基础设施故障中断的题目予以补测，每题取首次有效结果，超时计为未通过。仅 `video-processing` 的 Node.js 老生代内存上限调整为 1,408 MiB，容器内存上限仍为 2 GiB。
 
 GAIA 的输入缓存命中率为 **95.38%**（71,048,685 / 74,486,498 输入 token）。这是历史 V3 运行记录，不是新版安装包实测或官方排行榜成绩。旧版的 94 / 122 题集范围与评测条件不同，不能直接对比。[查看统计方法与复算方法](evals/gaia-v3/README.md)
 

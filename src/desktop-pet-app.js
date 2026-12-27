@@ -1,3 +1,4 @@
+import { liveFeedback } from './live/pet.js';
 import { createR12 } from './character/fixed-r12.js';
 import { installAvatarDialogueBubble } from './avatar-dialogue-bubble.js';
 import { installPetMouseHitTest } from './pet-mouse-hit-test.js';
@@ -43,7 +44,8 @@ window.addEventListener('DOMContentLoaded', async () => {
         speechProvider,
         chunkedTtsEnabled: initialPreferences.chunkedTtsEnabled
     });
-    avatar.petPerformance = new R12PetPerformance(avatar, () => chatSystem.isBusy);
+    const live = liveFeedback(() => avatar, chatSystem);
+    avatar.petPerformance = new R12PetPerformance(avatar, () => chatSystem.isBusy || live.busy);
     const mouseHitTest = installPetMouseHitTest({
             rootElement: petShellEl,
             canvasElement: canvasContainerEl,
@@ -67,7 +69,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     });
 
     window.ailisDesktop?.onChatControlRequest?.((payload = {}) => {
-        if (payload.type === 'avatar-input' && !chatSystem.isBusy) avatar.setAvatarActivity?.(payload.activity);
+        if (payload.type === 'live-activity') live.update(payload);
+        if (payload.type === 'avatar-input' && !chatSystem.isBusy && !live.busy) avatar.setAvatarActivity?.(payload.activity);
         if (payload.type === 'clear-conversation') {
             chatSystem.clearConversation();
         }

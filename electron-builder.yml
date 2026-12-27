@@ -19,6 +19,9 @@ extraResources:
     filter: ["main.ts", "context.ts", "service.ts", "README.md"]
   - from: build-cache/ailis-wake-model
     to: ailis-wake-model
+  - from: build-cache/ailis-live-asr
+    to: ailis-live-asr
+    filter: ["encoder.int8.onnx", "decoder.onnx", "joiner.int8.onnx", "tokens.txt", "README.md"]
   - from: build-cache/ailis-asr-runtime
     to: ailis-asr-runtime
     filter:
@@ -33,6 +36,7 @@ asarUnpack:
   - "**/node_modules/typescript/lib/typescript.js"
   - "**/node_modules/typescript/lib/lib*.d.ts"
   - node_modules/sherpa-onnx*/**/*
+  - node_modules/.pnpm/sherpa-onnx-*/node_modules/sherpa-onnx-*/**/*
   - node_modules/node-pty/**/*
   - dist/**/*
   - electron/**/*.cjs

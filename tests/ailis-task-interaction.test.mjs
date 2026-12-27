@@ -29,6 +29,129 @@ function setup(t) {
     const send = (extra = {}) => host.submit({ sessionId: 'test', text: '检查文件', clientMessageId: 'message-0001', ...extra });
     return { rootDir, gateway, host, send };
 }
+test('cold IPC replay shares the lease, preserves large UTF-8 records and releases preview sessions', async t => {
+    const { host, rootDir } = setup(t);
+    await host.currentSession({sessionId:'test'});
+    host.record('test',{type:'run.add',run:{id:'r',status:'completed',items:[
+        {id:'u',kind:'user',text:'起点🍓'.repeat(40000)}
+    ]}});
+    const other=await host.switchSession({expectedSessionId:'test',createNew:true});
+    const expected=host.sessionList(), snapshot=host.snapshot('test');
+    host.dispose();
+    const cold=new AILISTaskInteraction({rootDir,gateway:new Gateway()});
+    try {
+        assert.deepEqual(await cold.sessionListForIPC(),expected);
+        assert.equal(cold.sessions.has('test'),false);
+        assert.equal(cold.sessions.has(other.sessionId),false);
+        const a=cold.prepare('test');
+        assert.equal(a,cold.prepare('test'));
+        await a;
+        assert.deepEqual(cold.snapshot('test'),snapshot);
+    } finally {cold.dispose();}
+});
+
+test('live journal writes overtaking a cold read cannot be lost or replayed twice', async t => {
+    const {host}=setup(t);
+    const reading=host.prepare('test');
+    host.record('test',{type:'run.add',run:{id:'r',status:'running',items:[]}});
+    assert.equal(await reading,host.load('test'));
+    assert.equal(host.snapshot('test').seq,1);
+    assert.equal(host.snapshot('test').runs[0].status,'running');
+});
+
+test('cold replay rejects corruption, never exposes partial records, and releases a cancelled lease', async t => {
+    const {host,rootDir}=setup(t);
+    const file=host.load('test').file;
+    host.dispose();
+    const cold=new AILISTaskInteraction({rootDir,gateway:new Gateway()});
+    t.after(()=>cold.dispose());
+    for (const line of ['{bad',JSON.stringify({sessionId:'test',seq:2})]) {
+        fs.writeFileSync(file,line);
+        await assert.rejects(cold.prepare('test'));
+        assert.equal(cold.sessions.size,0);
+        assert.equal(cold.replays.size,0);
+    }
+    fs.writeFileSync(file,'');
+    const reading=cold.prepare('test');
+    cold.dispose();
+    await assert.rejects(reading);
+    const next=new AILISTaskInteraction({rootDir,gateway:new Gateway()});
+    try {assert.equal((await next.prepare('test')).seq,0);} finally {next.dispose();}
+});
+
+test('only chat invalidation and pet speech/lifecycle cross the task IPC boundary', () => {
+    const {dispatchTaskEvent}=require('../electron/ailis-task-interaction.cjs');
+    const chat=[], pet=[];
+    function view(events) {
+        return {isDestroyed:()=>false,webContents:{send:(key,data)=>{
+            assert.equal(key,'ailis:task-event');events.push(structuredClone(data));
+        }}};
+    }
+    const send=event=>dispatchTaskEvent(view(chat),view(pet),{sessionId:'s',runId:'r',seq:chat.length+1,...event});
+    send({type:'run.add',run:{id:'r',kind:'proactive',status:'starting',items:[]}});
+    send({type:'draft.delta',delta:'x'.repeat(65536)});
+    send({type:'item',item:{kind:'tool',text:'x'.repeat(65536)}});
+    send({type:'input',item:{kind:'user',text:'追加'}});
+    send({type:'item',item:{kind:'assistant',text:'回答',speechText:'口播',surface:{emotion:'happy'}}});
+    send({type:'run.patch',patch:{status:'completed'}});
+    send({type:'session.select'});
+    send({type:'storage-error',error:'disk full'});
+    assert.equal(chat.length,8);
+    assert.ok(JSON.stringify(chat).length<600);
+    assert.equal(chat.at(-1).error,'disk full');
+    assert.deepEqual(pet.map(e=>e.seq),[1,4,5,6,7,8]);
+    assert.equal(pet[0].run.kind,'proactive');
+    assert.equal(pet[2].item.speechText,'口播');
+    assert.equal(pet[2].item.surface.emotion,'happy');
+    assert.equal(pet.at(-1).error,'disk full');
+});
+
+test('incremental snapshots include missed edits, appended tasks and correct recovery state', t => {
+    const { host } = setup(t);
+    const record = body => host.record('test', body);
+    const create = id => record({ type: 'run.add', run: { id, status: 'running', items: [] } });
+    create('r1'); create('r2');
+    const full = host.snapshot('test');
+    assert.deepEqual(host.snapshot('test', full.seq).runs, []);
+    record({ type: 'draft.delta', runId:'r2', streamId:'s', delta:'A' });
+    create('r3');
+    record({ type: 'draft.delta', runId:'r2', streamId:'s', delta:'B' });
+    const patch = host.snapshot('test', full.seq);
+    assert.equal(patch.baseSeq, full.seq);
+    assert.deepEqual(patch.runs, host.snapshot('test').runs.slice(1));
+    assert.equal(patch.runs[0].items[0].text, 'AB');
+    patch.runs[0].items[0].text = 'mutated';
+    assert.equal(host.snapshot('test').runs[1].items[0].text, 'AB');
+    for (const invalid of [-1, '1', null, NaN, patch.seq + 1]) {
+        assert.deepEqual(host.snapshot('test', invalid), host.snapshot('test'));
+    }
+    record({type:'item', runId:'r1', item:{id:'change',kind:'self_change'}});
+    assert.deepEqual(host.snapshot('test', host.snapshot('test').seq).runs.map(r=>r.id), ['r1']);
+    host.storageFailure('test', Error('disk failure'));
+    const fault = host.snapshot('test', patch.seq);
+    assert.equal(fault.baseSeq, undefined);
+    assert.equal(fault.runs.filter(r => r.status === 'unknown').length, 3);
+});
+
+test('IPC edits, summaries, storage errors and broadcast listeners never modify journal data', t => {
+    const { host } = setup(t);
+    const event = host.record('test', {type:'run.add',run:{id:'r', status:'running',items:[
+        {id:'x',kind:'self_change',change:{id:'proposal',status:'draft'}},
+        {id:'user',kind:'user',text:'original'}
+    ]}});
+    event.run.items[1].text = 'edited by subscriber';
+    const before = host.snapshot('test');
+    assert.equal(before.runs[0].items[1].text,'original');
+    const ipc = structuredClone(host.snapshotForIPC('test', undefined, id => ({id,status:'ready'})));
+    assert.equal(ipc.runs[0].items[0].change.status,'ready');
+    ipc.runs[0].items[1].text = 'edited in renderer';
+    assert.deepEqual(host.snapshot('test'),before);
+    assert.deepEqual(host.snapshotForIPC('test', undefined, () => {throw Error('gone');}),before);
+    host.storageFailure('test', Error('disk failure'));
+    assert.equal(host.snapshotForIPC('test',before.seq).runs[0].status,'unknown');
+    assert.equal(host.load('test').runs[0].status,'running');
+});
+
 test('receipt precedes execution; same message ID executes once', async t => {
     const { host, gateway, send } = setup(t);
     const [a, b] = await Promise.all([send(), send()]); await tick();
@@ -231,6 +354,37 @@ test('full output is paged only when its metadata proves run ownership', async t
     const page = await host.readToolOutput(request); assert.equal(page.offset, 16); assert.equal(page.text, 'page'); assert.equal(page.hasMore, true);
     gateway.finish({ ok: true, status: 'completed' }); await tick();
 });
+test('consecutive start/input records share one sync, ordered and durable before any IPC event', async t=>{
+    const {host,send,gateway}=setup(t);
+    const state=host.load('test');
+    const sync=t.mock.method(fs,'fsyncSync');
+    const order=[];
+    host.on('event',event=>{
+        if (event.seq<=2) order.push([event.type,sync.mock.callCount(),state.seq]);
+    });
+    await send();
+    assert.deepEqual(order,[['run.add',1,2],['input',1,2]]);
+    const records=fs.readFileSync(state.file,'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(records.slice(0,2).map(e=>[e.seq,e.type]),[[1,'run.add'],[2,'input']]);
+    gateway.finish({ok:true,status:'completed'});await tick();
+});
+
+test('asynchronous preview checks ownership and also hashes the undisplayed tail',async t=>{
+    const {host,rootDir}=setup(t);
+    const data=Buffer.alloc(2*1024*1024+11,97);
+    const artifactRef=host.resource(data,'text/plain');
+    host.record('test',{type:'run.add',run:{id:'r',items:[{id:'x',artifactRef}]}});
+    const request={sessionId:'test',runId:'r',resourceId:artifactRef.id};
+    for (const format of ['preview','base64']) {
+        const q={...request,format};
+        assert.deepEqual(await host.readResourceForIPC(q),host.readResource(q));
+    }
+    await assert.rejects(host.readResourceForIPC({...request,runId:'no'}),/不属于/);
+    data[data.length-1]=98;
+    fs.writeFileSync(path.join(rootDir,'resources',artifactRef.id),data);
+    await assert.rejects(host.readResourceForIPC(request),/校验失败/);
+});
+
 test('a durable receipt write failure does not launch execution', async t => {
     const { host, gateway, send } = setup(t); const record = host.record.bind(host);
     host.record = (sessionId, event) => { if (event.type === 'input') throw new Error('disk full'); return record(sessionId, event); };

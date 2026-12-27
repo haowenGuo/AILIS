@@ -4,6 +4,42 @@ import test, { beforeEach, afterEach } from 'node:test';
 
 import { ChatTTSSystem } from '../src/chat-tts-system.js';
 
+test('hidden pet restores history without painting or replaying speech and speaks each fresh final once', async t => {
+    const original = { window:globalThis.window, localStorage:globalThis.localStorage, document:globalThis.document };
+    t.after(() => {
+        for (const [name, value] of Object.entries(original)) {
+            if (value === undefined) delete globalThis[name]; else globalThis[name] = value;
+        }
+    });
+    const system = Object.create(ChatTTSSystem.prototype);
+    const spoken = [];
+    let receive;
+    Object.assign(system, {
+        sessionId:'hidden', messageListEl:{ closest: s => s === '.pet-hidden-ui', replaceChildren() {} },
+        stopLingeringSpeech() {}, setBusy() {}, startCommittedBubbleSpeech(payload, el) {
+            spoken.push([payload.display_text,el.dataset.messageId]);
+        },
+        addUserMessage: () => assert.fail('painted user history'),
+        createAIMessage: () => assert.fail('painted hidden answer')
+    });
+    globalThis.localStorage = {setItem(){}};
+    globalThis.document = {createElement: () => ({dataset:{}})};
+    globalThis.window = {addEventListener(){},ailisDesktop:{tasks:{
+        onEvent: cb => {receive=cb;},
+        snapshot: async () => ({runs:[{items:[
+            {id:'old',kind:'user',text:'旧消息'}, {id:'out',kind:'assistant',status:'final',text:'旧回答'}
+        ]}]})
+    }}};
+    await system.bindHostTasks();
+    assert.deepEqual(system.messageHistory.map(x => x.content), ['旧消息','旧回答']);
+    assert.deepEqual(spoken,[]);
+    const event = {type:'item',sessionId:'hidden',item:{id:'fresh',kind:'assistant',status:'final',text:'新回答'}};
+    receive(event); receive(event);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(spoken,[['新回答','fresh']]);
+    assert.equal(system.messageHistory.length,3);
+});
+
 // The renderer's diagnostic bridge is optional, but its browser window exists.
 // Give every test an isolated window, including tests following one that deletes it.
 let originalWindow;

@@ -1,5 +1,5 @@
-import { setMarkdownContent } from './markdown-renderer.js';
-import { toAssistantPayload } from './ailis-chat-service.js';
+import { markdownToPlainText, setDraftMarkdown, setMarkdownContent } from './markdown-renderer.js';
+import { assistantDisplayText } from './ailis-chat-service.js';
 import { submitTaskInput } from './task-interaction-client.js';
 import { TaskResourcePresenter, resourceSize } from './task-resource-presenter.js';
 
@@ -32,6 +32,7 @@ const duration = run => {
     return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
 };
 const hasDiffCount = item => Number.isFinite(item.added) && Number.isFinite(item.removed);
+const PAGE_SIZE = 24;
 const diffCount = (added, removed) => {
     const count = node('small', 'task-diff-count');
     count.setAttribute('aria-label', `新增 ${added} 行，删除 ${removed} 行`);
@@ -51,36 +52,168 @@ export class TaskInteractionView {
         this.resources = new TaskResourcePresenter({ api, session: () => this.sessionId,
             showViewer: (title, content) => this.showViewer(title, content), notice });
         this.viewer.addEventListener('close', () => { if (!this.viewer.open) { this.resources.closePreview(); this.viewer.replaceChildren(); } });
+        this.revisions = new WeakMap();
         this.unsubscribe = api.onEvent(event => {
             if (event.sessionId !== this.sessionId && event.type !== 'session.select') return;
             if (event.type === 'storage-error') notice(event.error);
-            if (!this.refreshTimer) this.refreshTimer = setTimeout(() => { this.refreshTimer = null; void this.refresh(); }, 120);
+            // The host already batches streamed text. Coalesce notifications
+            // from one durable batch without waiting another 120 ms.
+            if (event.type !== 'draft.delta') this.checkSession = true;
+            if (!this.refreshTimer) this.refreshTimer = setTimeout(() => {
+                this.refreshTimer = null;
+                void this.refresh(!this.checkSession && this.snapshot.seq >= 0);
+            }, 0);
         });
+        this.deferredRows = new Map();
+        this.runPositions = new Map();
+        this.firstRendered = 0;
+        this.onScroll = () => {
+            if (this.firstRendered && this.list.scrollTop < this.list.clientHeight) {
+                this.prependHistory(PAGE_SIZE);
+            }
+        };
+        this.onSelectAll = event => {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' &&
+                !event.target.closest?.('input,textarea,[contenteditable]')) this.prependHistory();
+        };
+        this.list.addEventListener('scroll', this.onScroll, { passive: true });
+        document.addEventListener('keydown', this.onSelectAll);
         this.selectionChanged = () => {
-            if (!document.getSelection()?.isCollapsed) return;
-            for (const run of this.snapshot.runs) this.renderRun(run);
+            if (!this.deferredRows.size || !document.getSelection()?.isCollapsed) return;
+            for (const run of this.deferredRows.values()) this.renderRun(run);
         };
         document.addEventListener('selectionchange', this.selectionChanged);
         void this.refresh();
     }
-    async refresh() {
+    async refresh(draftOnly = false) {
         const generation = this.refreshGeneration = (this.refreshGeneration || 0) + 1;
+        // A stream notice is already scoped to our current session. Do not
+        // query the catalog on every chunk, or skip a pending session switch.
+        if (!draftOnly) this.checkSession = true;
         try {
-            const current = this.api.currentSession ? await this.api.currentSession({ sessionId: this.sessionId }) : { sessionId: this.sessionId };
-            const data = await this.api.snapshot({ sessionId: current.sessionId });
+            const current = this.api.currentSession && this.checkSession
+                ? await this.api.currentSession({ sessionId: this.sessionId }) : { sessionId: this.sessionId };
             if (generation !== this.refreshGeneration) return;
+            const same = current.sessionId === this.sessionId;
+            const since = same && this.snapshot.seq >= 0 ? this.snapshot.seq : undefined;
+            let data = await this.api.snapshot({ sessionId: current.sessionId, since, incremental: true });
+            if (generation !== this.refreshGeneration) return;
+            let textOnly = false;
+            if (data.draftPatch || data.toolPatch) {
+                const patch = data.draftPatch || data.toolPatch;
+                const run = this.snapshot.runs[this.runPositions.get(patch.runId)];
+                const valid = run && same && data.sessionId === current.sessionId && data.baseSeq === since && data.seq > since;
+                const draft = data.draftPatch && run?.items.find(item => item.kind === 'draft' && item.id === patch.id);
+                if (valid && data.toolPatch && data.seq === since + 1 && patch.item?.kind === 'tool') {
+                    const index = run.items.findIndex(item => item.id === patch.item.id);
+                    if (index < 0) run.items.push(patch.item);
+                    else run.items[index] = patch.item;
+                    data.runs = [run];
+                } else if (valid &&
+                    draft?.status === 'streaming' && draft.text.length === patch.offset && typeof patch.text === 'string') {
+                    textOnly = data.activeRunId === run.id && this.snapshot.activeRunId === run.id &&
+                        this.snapshot.storageError === data.storageError && !data.toolPatch;
+                    draft.text += patch.text;
+                    this.searchText?.delete(run);
+                    data.runs = [run];
+                } else {
+                    data = await this.api.snapshot({ sessionId: current.sessionId, incremental: true });
+                }
+            }
+            if (generation !== this.refreshGeneration) return;
+            if (data.sessionId && data.sessionId !== current.sessionId) throw new Error('会话已切换');
             if (current.sessionId !== this.sessionId) {
                 this.viewer.close(); this.resources.clear();
                 this.sessionId = current.sessionId; localStorage.setItem('session_id', this.sessionId);
-                this.rows.clear(); this.list.replaceChildren(); this.snapshot = { seq: -1, runs: [] };
+                this.rows.clear(); this.deferredRows.clear(); this.runPositions.clear();
+                this.list.replaceChildren(); this.snapshot = { seq: -1, runs: [] };
             }
             if (data.seq < this.snapshot.seq) return;
-            this.snapshot = data;
-            for (const run of data.runs) this.renderRun(run);
+            if (this.snapshot.seq < 0) {
+                this.firstRendered = Math.max(0, data.runs.length - PAGE_SIZE);
+                // A pending confirmation or question must remain accessible.
+                const pending = data.runs.findIndex(run => run.status === 'unknown' ||
+                    run.items.some(item => item.kind === 'request_user_input' && item.status === 'pending'));
+                if (pending !== -1) this.firstRendered = Math.min(this.firstRendered, pending);
+            }
+            if (data.baseSeq !== undefined) {
+                if (since === undefined || data.baseSeq !== since) throw new Error('任务记录版本不匹配');
+                const runs = this.snapshot.runs;
+                for (const run of data.runs) {
+                    if (!this.runPositions.has(run.id)) this.runPositions.set(run.id, runs.length);
+                    runs[this.runPositions.get(run.id)] = run;
+                }
+                this.snapshot = { ...data, runs, draftPatch: undefined, toolPatch: undefined };
+            } else {
+                this.runPositions = new Map(data.runs.map((run, i) => [run.id, i]));
+                this.snapshot = data;
+            }
+            for (const [index, run] of data.runs.entries()) {
+                if (data.revisions?.[index] != null) this.revisions.set(run, data.revisions[index]);
+                if (this.runPositions.get(run.id) >= this.firstRendered || this.rows.has(run.id)) this.renderRun(run);
+            }
             this.list.dataset.taskSeq = String(data.seq);
-            this.renderStrip();
-            this.onState(data);
+            this.checkSession = false;
+            if (!textOnly) this.renderStrip();
+            this.onState(this.snapshot, textOnly);
         } catch (error) { this.notice(`读取任务记录失败：${error.message}`); }
+    }
+    // Keep all records in memory for copy/history, but don't parse old Markdown
+    // or create thousands of document nodes before showing the latest answer.
+    // Search the records that have no DOM yet. Keep the text per run, not
+    // a second copy of the entire conversation on every keystroke.
+    *searchRows() {
+        this.searchText ||= new WeakMap();
+        for (const run of this.snapshot.runs) {
+            const element = this.rows.get(run.id)?.element;
+            if (element) { yield { element }; continue; }
+            let text = this.searchText.get(run);
+            if (text === undefined) {
+                const parts = [];
+                const answer = run.items.find(item => item.kind === 'assistant' && item.status === 'final') ||
+                    run.items.findLast(item => item.kind === 'draft' && item.status !== 'discarded');
+                for (const item of run.items) {
+                    if (run.kind === 'history') yield { checkpoint: true };
+                    if (run.kind === 'history' || item.kind === 'progress') parts.push(markdownToPlainText(item.text));
+                    else if (item.kind === 'user') parts.push(item.text, ...(item.attachments || []).map(a => a.name));
+                    else if (item.kind === 'file' || item.kind === 'artifact') parts.push(item.name);
+                    else if (item.kind === 'plan') parts.push(item.explanation, ...(item.plan || []).map(p => p.step));
+                    else if (item.kind === 'request_user_input') parts.push(...(item.questions || []).map(q => q.question));
+                }
+                if (run.kind !== 'history' && answer) parts.push(markdownToPlainText(assistantDisplayText(answer.text)));
+                if (run.error) parts.push(typeof run.error === 'string' ? run.error : JSON.stringify(run.error));
+                text = parts.join('');
+                this.searchText.set(run, text);
+            }
+            yield { text, reveal: () => this.revealSearchRun(run) };
+        }
+    }
+    revealSearchRun(run) {
+        if (this.rows.has(run.id)) return;
+        const index = this.runPositions.get(run.id);
+        if (this.snapshot.runs[index] !== run) return;
+        const next = [...this.list.children].find(row => this.runPositions.get(row.dataset.runId) > index);
+        const batch = document.createDocumentFragment();
+        this.renderRun(run, batch);
+        this.list.insertBefore(batch, next || null);
+    }
+    prependHistory(count = Infinity) {
+        if (!this.firstRendered) return;
+        const start = Math.max(0, this.firstRendered - count);
+        const batch = document.createDocumentFragment();
+        const anchor = this.rows.get(this.snapshot.runs[this.firstRendered]?.id)?.element;
+        const top = anchor?.getBoundingClientRect().top;
+        for (const run of this.snapshot.runs.slice(start, this.firstRendered)) {
+            const existing = this.rows.get(run.id);
+            if (existing) batch.append(existing.element);
+            else this.renderRun(run, batch);
+        }
+        this.firstRendered = start;
+        this.list.insertBefore(batch, anchor || null);
+        if (anchor) {
+            const shift = anchor.getBoundingClientRect().top - top;
+            this.list.scrollTop += shift;
+        }
     }
     renderStrip() {
         if (this.snapshot.storageError) {
@@ -90,19 +223,39 @@ export class TaskInteractionView {
         // Normal progress belongs to its turn, not a second persistent composer banner.
         this.strip.hidden = true; this.strip.textContent = '';
     }
-    renderRun(run) {
+    renderRun(run, parent = this.list) {
         let entry = this.rows.get(run.id);
-        const fingerprint = JSON.stringify(run);
-        if (entry?.fingerprint === fingerprint) return;
+        this.deferredRows.delete(run.id);
+        const final = run.items.find(item => item.status === 'final' && item.kind === 'assistant');
+        const draft = run.items.findLast(item => item.kind === 'draft' && item.status !== 'discarded' && item.text);
+        const streaming = !final && draft && run.kind !== 'history' && ['starting','running'].includes(run.status);
+        // Separate the growing text from all other fields. Only reuse the row
+        // if attachments, receipts, status, questions, etc. are unchanged.
+        // Current desktop sends a visual revision. Dynamic approval cards and
+        // older hosts without revisions still need a structural comparison.
+        const fingerprint = this.revisions.get(run) ?? JSON.stringify(streaming ? { ...run, items: run.items.map(
+            item => item === draft ? { ...item, text: null } : item) } : run);
+        const sameRow = entry?.fingerprint === fingerprint;
+        if (sameRow && (!streaming || entry.answer === draft.text)) return;
         const selection = document.getSelection();
         // Keep selected/copyable text stable while streaming; host/composer state keeps updating.
         // Apply the latest host snapshot when the selection is cleared.
         if (entry && selection && !selection.isCollapsed &&
-            (entry.element.contains(selection.anchorNode) || entry.element.contains(selection.focusNode))) return;
+            (entry.element.contains(selection.anchorNode) || entry.element.contains(selection.focusNode))) {
+            this.deferredRows.set(run.id, run);
+            return;
+        }
         if (!entry) {
             entry = { element: node('section', 'task-run') };
-            entry.element.dataset.runId = run.id; this.list.append(entry.element); this.rows.set(run.id, entry);
+            entry.element.dataset.runId = run.id; parent.append(entry.element); this.rows.set(run.id, entry);
         }
+        entry.answer = (final || draft)?.text;
+        if (sameRow && streaming && entry.draft) {
+            setDraftMarkdown(entry.draft, assistantDisplayText(draft.text),
+                this.resources.markdownOptions(run, { interactive: false }));
+            return;
+        }
+        entry.draft = null;
         const questionFocus = entry.element.contains(document.activeElement) &&
             document.activeElement.closest('.task-user-input[data-status="pending"]') ? document.activeElement : null;
         this.resources.releaseVisualizations(entry.element);
@@ -170,11 +323,11 @@ export class TaskInteractionView {
             if (run.status === 'stopped') status.title = '已产生的文件修改保留；未处理的追加消息不会自动执行';
             fragment.append(status);
         }
-        const final = run.items.find(item => item.status === 'final' && item.kind === 'assistant');
-        const draft = run.items.findLast(item => item.kind === 'draft' && item.status !== 'discarded' && item.text);
         if (final || draft) {
             const message = node('div', 'message-item message-ai task-answer'); message.dataset.messageRole = 'assistant';
-            setMarkdownContent(message, toAssistantPayload((final || draft).text).display_text, this.resources.markdownOptions(run, { interactive: Boolean(final) }));
+            if (streaming) entry.draft = message;
+            const render = streaming ? setDraftMarkdown : setMarkdownContent;
+            render(message, assistantDisplayText((final || draft).text), this.resources.markdownOptions(run, { interactive: Boolean(final) }));
             if (!final && ['stopped', 'failed', 'unknown'].includes(run.status)) message.append(node('small', 'task-receipt', '未完成的输出'));
             fragment.append(message);
         }
@@ -208,7 +361,7 @@ export class TaskInteractionView {
             } catch (error) { this.notice(error.message); }
         }));
         const actions = node('div', 'task-turn-actions');
-        if (final || draft) actions.append(iconButton('复制回答', ['M9 9h11v11H9z', 'M5 15H4V4h11v1'], () => navigator.clipboard.writeText((final || draft).text).catch(error => this.notice(error.message))));
+        if (final || draft) actions.append(iconButton('复制回答', ['M9 9h11v11H9z', 'M5 15H4V4h11v1'], () => navigator.clipboard.writeText(entry.answer).catch(error => this.notice(error.message))));
         actions.append(iconButton('任务详情', ['M4 12h1', 'M11.5 12h1', 'M19 12h1'], () => {
             const details = node('div', 'task-metadata');
             details.append(node('pre', '', `会话：${this.sessionId}\n任务：${run.id}\n状态：${labels[run.status] || run.status}\n模型：${run.model || '尚无记录'}\n连接：${run.provider || '尚无记录'}`));
@@ -416,5 +569,12 @@ export class TaskInteractionView {
         const result = await this.api.stop({ sessionId: this.sessionId, expectedRunId: this.snapshot.activeRunId });
         if (!result.ok) throw new Error(result.error); await this.refresh();
     }
-    dispose() { this.unsubscribe?.(); clearTimeout(this.refreshTimer); this.resources.dispose(); document.removeEventListener('selectionchange', this.selectionChanged); this.viewer.remove(); }
+    dispose() {
+        this.refreshGeneration++;
+        this.unsubscribe?.(); clearTimeout(this.refreshTimer); this.resources.dispose();
+        document.removeEventListener('selectionchange', this.selectionChanged);
+        document.removeEventListener('keydown', this.onSelectAll);
+        this.list.removeEventListener('scroll', this.onScroll);
+        this.viewer.remove();
+    }
 }

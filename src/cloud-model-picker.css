@@ -1,0 +1,34 @@
+#chat-cloud-model { position: relative; min-width: 0; margin-left: auto; }
+#chat-model-btn {
+    display: flex; align-items: center; justify-content: center; gap: 5px;
+    max-width: 100%; height: 36px; padding: 0 9px; border-radius: 18px;
+    background: transparent; color: var(--text-main); font-size: 14px; font-weight: 500;
+}
+#chat-model-btn svg { width: 14px; height: 14px; color: var(--text-muted); }
+#chat-model-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+#chat-model-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#chat-model-btn:hover:enabled, #chat-model-btn[aria-expanded="true"] { background: var(--chat-code); }
+#chat-model-menu {
+    position: absolute; z-index: 8; right: 0; bottom: calc(100% + 8px);
+    width: min(228px, 100cqi - 38px); max-height: calc(100vh - 130px); overflow: auto;
+    padding: 6px; border-radius: 16px;
+    background: var(--surface); border: 1px solid var(--border);
+    box-shadow: 0 10px 32px #1423341c, 0 2px 6px #1423340a;
+}
+.chat-model-heading { padding: 5px 10px; color: var(--text-muted); font-size: 12px; }
+#chat-model-menu button {
+    display: flex; align-items: center; justify-content: space-between; width: 100%;
+    min-height: 39px; padding: 7px 11px; text-align: left; border-radius: 10px;
+    background: transparent; font-size: 14px; line-height: 1.35;
+}
+#chat-model-menu button[aria-checked="true"] { font-weight: 600; color: var(--accent); background: var(--accent-soft); }
+#chat-model-menu button[aria-checked="true"]::after {
+    content: ""; width: 5px; height: 10px; margin: 0 5px 3px; flex: none;
+    border: solid currentColor; border-width: 0 1.75px 1.75px 0; transform: rotate(45deg);
+}
+#chat-model-menu button:hover { background: var(--chat-code); }
+#chat-model-menu button:focus-visible, #chat-cloud-model button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#chat-model-btn, #chat-model-menu button { border: 0; cursor: pointer; }
+#chat-model-menu button:not([aria-checked="true"]) { color: var(--text-main); }
+#chat-model-btn:disabled { cursor: default; }
+#chat-model-btn[aria-busy="true"] { cursor: wait; }

@@ -3,6 +3,7 @@ const fsSync = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { SerialWriteQueue, requireSaved } = require('./ailis-async-writes.cjs');
+const { encodeRow, readRows, digest } = require('./ailis-transcript-codec.cjs');
 const { AILISMcpManager } = require('./ailis-mcp-session.cjs');
 const { AILISPluginManager } = require('./ailis-plugin-manager.cjs');
 const { AILISToolDoctor } = require('./ailis-tool-doctor.cjs');
@@ -368,14 +369,6 @@ function normalizeMcpToolArgs(args = {}) {
     return normalized;
 }
 
-function parseJsonLine(line) {
-    try {
-        return JSON.parse(line);
-    } catch {
-        return { type: 'transcript.unparseable', raw: line };
-    }
-}
-
 function normalizePlanItems(value) {
     const items = Array.isArray(value) ? value : value ? [value] : [];
     return items
@@ -549,6 +542,17 @@ function collectToolWritePaths({ toolId, args = {}, workspaceRoot = process.cwd(
     return normalizePermissionPaths(raw, workspaceRoot);
 }
 
+// Keep only the two fields required to repair tool calls, never the tool
+// arguments, output, or a copy of the model context.
+function trackToolPair(pairs, item) {
+    if (item.type !== 'tool.call' && item.type !== 'tool.result') return;
+    const id = normalizeString(item.payload?.callId || item.payload?.toolCallId ||
+        (item.type === 'tool.call' ? item.id : ''));
+    if (!id) return;
+    if (item.type === 'tool.result') pairs.results.add(id);
+    else pairs.calls.set(id, { tool: item.payload?.tool });
+}
+
 class AILISRuntime {
     constructor(options = {}) {
         this.workspaceRoot = path.resolve(options.workspaceRoot || process.cwd());
@@ -564,9 +568,13 @@ class AILISRuntime {
             emitGatewayEvent: (type, payload) => this.emitGatewayEvent(type, payload)
         });
         this.rawMemoryLedger = options.rawMemoryLedger || null;
+        this.rawMemoryLedger?.bindTranscriptRoot?.(this.transcriptDir);
         this.agentExecutor = typeof options.agentExecutor === 'function' ? options.agentExecutor : null;
         this.platformAdapter = createAILISPlatformAdapter(options.platformAdapter || options.platform || {});
         this.runs = new Map();
+        // Audit completion can arrive after the run has closed. Retain only
+        // bounded metadata, never the checkpoint or any conversation text.
+        this.auditCheckpoints = new Map();
         this.transcriptWrites = new SerialWriteQueue();
         this.planState = new Map();
         this.permissionGrants = new Map();
@@ -832,8 +840,14 @@ class AILISRuntime {
             startedAt: Date.now(),
             seq: 0
         };
+        this.auditCheckpoints.delete(id);
         this.runs.set(id, run);
         await fsp.mkdir(path.dirname(transcriptPath), { recursive: true });
+        // A resumed or reused id must include evidence from its existing log.
+        const prior = await fsp.stat(transcriptPath).catch(error => {
+            if (error.code !== 'ENOENT') throw error;
+        });
+        if (!prior?.size) run.toolPairs = { calls: new Map(), results: new Set() };
         await this.appendItem(id, {
             type: 'thread.started',
             sessionId: sid,
@@ -888,12 +902,40 @@ class AILISRuntime {
             payload: redactObject(item.payload || {})
         };
         return this.transcriptWrites.run(run.transcriptPath, async () => {
-            await fsp.mkdir(path.dirname(run.transcriptPath), { recursive: true });
-            await fsp.appendFile(run.transcriptPath, `${JSON.stringify(transcriptItem)}\n`, 'utf8');
+            if (!run.toolPairs) await fsp.mkdir(path.dirname(run.transcriptPath), { recursive: true });
+            const encoded = await encodeRow(transcriptItem, run.previousSnapshot);
+            const line = JSON.stringify(encoded.row);
+            const fd = await fsp.open(run.transcriptPath, 'a');
+            let ref;
+            try {
+                const { size: at } = await fd.stat();
+                ref = { at, bytes: Buffer.byteLength(line), sha256: digest(line) };
+                await fd.appendFile(line + '\n', 'utf8');
+            } finally {
+                await fd.close();
+            }
+            if (transcriptItem.type === 'agent.context_snapshot' && !this.auditCheckpoints.has(id)) {
+                const checkpoint = transcriptItem.payload?.turnContext?.requestContext?.initialContextManagerCheckpoint;
+                if (checkpoint && typeof checkpoint === 'object') {
+                    const value = JSON.stringify(checkpoint);
+                    if (value.length > 1024) {
+                        this.auditCheckpoints.set(id, {
+                            seq: transcriptItem.seq, itemId: transcriptItem.id,
+                            sha256: digest(value), range: ref
+                        });
+                        if (this.auditCheckpoints.size > 128) this.auditCheckpoints.delete(this.auditCheckpoints.keys().next().value);
+                    }
+                }
+            }
+            if (encoded.next) run.previousSnapshot = { ...encoded.next, ref };
+            else if (encoded.reset) run.previousSnapshot = undefined;
+            if (run.toolPairs) trackToolPair(run.toolPairs, transcriptItem);
             try {
                 const ledger = this.rawMemoryLedger;
                 const write = ledger?.recordRuntimeItemAsync || ledger?.recordRuntimeItem;
-                requireSaved(await write?.call(ledger, transcriptItem), 'Raw memory transcript');
+                const location = { ...ref, folder: path.basename(path.dirname(run.transcriptPath)),
+                    file: path.basename(run.transcriptPath) };
+                requireSaved(await write?.call(ledger, transcriptItem, location), 'Raw memory transcript');
             } catch (error) {
                 this.emitGatewayEvent('raw_memory.error', {
                     runId: id,
@@ -992,7 +1034,9 @@ class AILISRuntime {
                     : {})
             }
         });
-        const repair = await this.repairTranscript(id);
+        const repair = run?.toolPairs
+            ? await this.repairToolPairs(id, run.toolPairs)
+            : await this.repairTranscript(id);
         this.runs.delete(id);
         return {
             runId: id,
@@ -1001,7 +1045,7 @@ class AILISRuntime {
         };
     }
 
-    async readTranscript(runId, limit = DEFAULT_MAX_TRANSCRIPT_ITEMS) {
+    async readTranscript(runId, limit = DEFAULT_MAX_TRANSCRIPT_ITEMS, options = {}) {
         const id = normalizeString(runId);
         if (!id) {
             return {
@@ -1025,12 +1069,7 @@ class AILISRuntime {
         }
         try {
             const boundedLimit = Math.min(Math.max(Number(limit) || DEFAULT_MAX_TRANSCRIPT_ITEMS, 1), 2000);
-            const text = await fsp.readFile(transcriptPath, 'utf8');
-            const items = text
-                .split(/\r?\n/)
-                .filter(Boolean)
-                .map(parseJsonLine)
-                .slice(-boundedLimit);
+            const items = await readRows(transcriptPath, Math.trunc(boundedLimit), options);
             return {
                 ok: true,
                 status: 'completed',
@@ -1074,7 +1113,9 @@ class AILISRuntime {
     }
 
     async repairTranscript(runId) {
-        const transcript = await this.readTranscript(runId, 5000);
+        const pairs = { calls: new Map(), results: new Set() };
+        const transcript = await this.readTranscript(runId, 5000, { types: ['tool.call','tool.result'],
+            consume: item => trackToolPair(pairs, item) });
         if (!transcript.ok || !transcript.transcriptPath) {
             return {
                 ok: false,
@@ -1082,22 +1123,10 @@ class AILISRuntime {
                 status: transcript.status
             };
         }
-        const calls = new Map();
-        const results = new Set();
-        for (const item of transcript.items) {
-            if (item.type === 'tool.call') {
-                const callId = normalizeString(item.payload?.callId || item.payload?.toolCallId || item.id);
-                if (callId) {
-                    calls.set(callId, item);
-                }
-            }
-            if (item.type === 'tool.result') {
-                const callId = normalizeString(item.payload?.callId || item.payload?.toolCallId);
-                if (callId) {
-                    results.add(callId);
-                }
-            }
-        }
+        return this.repairToolPairs(runId, pairs);
+    }
+
+    async repairToolPairs(runId, {calls, results}) {
         const missing = [...calls.entries()].filter(([callId]) => !results.has(callId));
         for (const [callId, callItem] of missing) {
             await this.appendItem(runId, {
@@ -1105,7 +1134,7 @@ class AILISRuntime {
                 status: 'repaired_missing_result',
                 payload: {
                     callId,
-                    tool: callItem.payload?.tool,
+                    tool: callItem.tool,
                     ok: false,
                     status: 'repaired_missing_result',
                     repaired: true,

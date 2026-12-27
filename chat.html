@@ -11,7 +11,6 @@
 </head>
 <body>
     <div id="chat-shell">
-        <div id="drop-overlay">松开后添加文件</div>
         <header id="chat-header">
             <div id="chat-brand">
                 <img class="chat-brand-avatar" src="./Resources/Emotes/ailis-small/wave.png" alt="" width="36" height="42">
@@ -32,6 +31,14 @@
                         <button id="copy-chat-btn" class="icon-btn" type="button" aria-label="复制会话" title="复制会话">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="10" height="10" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                             <span>复制会话</span>
+                        </button>
+                        <button id="chatgpt-account" class="icon-btn" type="button" hidden>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 7 0 0 1 16 0v1"/></svg>
+                            <span>登录 ChatGPT</span>
+                        </button>
+                        <button id="open-web-chat-btn" class="icon-btn" type="button" hidden>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4h7v7m0-7L10 14M9 5H4v15h15v-5"/></svg>
+                            <span>打开网页版</span>
                         </button>
                         <button id="clear-chat-btn" class="icon-btn" type="button" aria-label="清空会话" title="清空会话">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"></path><path d="M8 6V4h8v2"></path><path d="M19 6l-1 14H6L5 6"></path><path d="M10 11v5"></path><path d="M14 11v5"></path></svg>
@@ -102,15 +109,9 @@
 
         <section id="composer-dock" aria-label="发送消息">
             <div id="composer">
+                <div id="drop-overlay">松开添加图片或文件</div>
                 <textarea id="message-input" rows="1" aria-label="消息内容" aria-describedby="composer-hint" placeholder="和 AILIS 聊聊…"></textarea>
-                <div id="vision-preview" hidden>
-                    <img id="vision-preview-img" alt="截图预览">
-                    <div>
-                        <div id="vision-preview-title">已准备截图</div>
-                        <div id="vision-preview-meta"></div>
-                    </div>
-                    <button id="vision-preview-clear" type="button" aria-label="移除截图">×</button>
-                </div>
+                <div id="vision-preview" aria-label="待发送图片" hidden></div>
                 <div id="file-preview" hidden></div>
                 <div id="composer-footer">
                     <div id="composer-actions">
@@ -118,6 +119,16 @@
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>
                             <span class="sr-only">添加文件</span>
                         </button>
+                        <label id="composer-permission" title="开启后允许执行命令、读写文件和调用本地工具；关闭后高风险操作需确认。">
+                            <input id="chat-computer-control" type="checkbox" role="switch" aria-label="完全控制" disabled>
+                            <span class="permission-content">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><!-- Lucide ShieldAlert; ISC license: src/assets/icons/lucide-LICENSE.txt -->
+                                    <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>
+                                    <path d="M12 8v4"/><path d="M12 16h.01"/>
+                                </svg>
+                                <span id="composer-permission-label">默认权限</span>
+                            </span>
+                        </label>
                         <div id="vision-actions">
                             <button id="vision-btn" class="icon-btn" type="button" aria-label="截图识别" title="截图识别">
                                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><circle cx="8.5" cy="10" r="1.5"></circle><path d="m21 15-4.5-4.5L11 16l-2-2-6 6"></path></svg>
@@ -130,12 +141,24 @@
                                 <button type="button" data-vision-target="screen">看全屏</button>
                             </div>
                         </div>
+                        <div id="chat-cloud-model" hidden>
+                            <button id="chat-model-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-model-menu">
+                                <span id="chat-model-name"></span>
+                                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+                            </button>
+                            <div id="chat-model-menu" role="menu" aria-label="服务器模型" hidden>
+                                <div class="chat-model-heading" role="presentation">AILIS 服务器</div>
+                            </div>
+                        </div>
                         <button id="voice-btn" class="icon-btn" type="button" aria-label="语音输入" title="语音输入" data-state="mic" hidden>
                             <svg data-icon="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><path d="M12 19v3"></path></svg>
                             <svg data-icon="pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14"></path><path d="M16 5v14"></path></svg>
                             <svg data-icon="stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
                             <svg data-icon="x" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
                             <span class="sr-only">语音输入</span>
+                        </button>
+                        <button id="ailis-live-btn" class="icon-btn" type="button" aria-label="AILIS Live" aria-pressed="false" title="开启 AILIS Live" hidden>
+                            <span class="live-symbol" aria-hidden="true"></span>
                         </button>
                     </div>
                     <button id="send-btn" class="icon-btn" type="button" aria-label="发送" title="发送" data-mode="send">
@@ -146,6 +169,8 @@
                 </div>
             </div>
             <div id="composer-meta">
+                <span id="chatgpt-feedback" role="status"></span>
+                <button id="chatgpt-usage" type="button" hidden>使用 ChatGPT 套餐 · 管理用量</button>
                 <div id="chat-status" role="status">已连接桌宠</div>
                 <span id="composer-hint" class="sr-only">Enter 发送 · Shift+Enter 换行</span>
             </div>

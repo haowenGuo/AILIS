@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>AILIS Live</title>
+  <link rel="stylesheet" href="./src/live/chip.css">
+</head>
+<body>
+  <div class="gem" title="AILIS Live · 拖动移动"><span class="live-symbol"></span></div>
+  <div class="pill">
+    <button id="expand" aria-expanded="false" aria-controls="details" title="展开 AILIS Live">
+      <i></i><span id="state" role="status">选择窗口</span><svg viewBox="0 0 12 8"><path d="m1 1 5 5 5-5"/></svg>
+    </button>
+    <button id="stop" aria-label="关闭 AILIS Live" title="停止并关闭"><span></span></button>
+  </div>
+  <section id="details" hidden>
+    <header><b>AILIS Live</b><span id="limit">仅查看 · 3 分钟</span></header>
+    <form id="start">
+      <div class="row">
+        <select id="sources" aria-label="共享窗口" required></select>
+        <button type="button" id="refresh" title="刷新窗口列表" aria-label="刷新窗口列表">↻</button>
+      </div>
+      <input id="goal" maxlength="500" placeholder="希望我帮你看什么？" aria-label="观察目标" required>
+      <label><input id="mic" type="checkbox"><span id="voice-label">同时开麦，开口即可打断</span></label>
+      <p id="info">选定窗口的变化画面和指令会发给 Astra，最多 10 次。语音在本机转文字。</p>
+      <button id="begin" class="primary" disabled>开始共享此窗口</button>
+    </form>
+    <form id="active" hidden>
+      <div id="view"><div id="frame"><img id="preview" alt="所选窗口"><span id="pin" hidden></span></div></div>
+      <output id="reply" aria-live="polite"></output>
+      <div class="row"><input id="correction" placeholder="补充或纠正指令" aria-label="纠正指令" maxlength="500" required><button class="primary">发送</button></div>
+    </form>
+  </section>
+  <script type="module" src="./src/live/chip.js"></script>
+</body>
+</html>

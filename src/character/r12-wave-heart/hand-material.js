@@ -1,4 +1,5 @@
 import {motion,tessellate} from './hand-mesh.js';
+import {r12FlushMeshes} from '../r12-mesh-cache.js';
 import {paintFace} from './face-score.js';
 import {attachFaceMeshes} from './face-mesh.js';
 import {skinToneGLSL} from '../r12-skin-tone.js';
@@ -342,6 +343,7 @@ export async function attachWaveHeart(avatar,url){
         // Allocate only on first use. If the context cannot compile this
         // shader, continue drawing the original Cubism meshes.
         if(brush===undefined){
+            this[r12FlushMeshes]?.();
             try{brush=material(gl,img);}
             catch(error){brush=null;console.warn('R12 wave/heart shader unavailable',error);}
         }
@@ -349,6 +351,7 @@ export async function attachWaveHeart(avatar,url){
         if(face?.warmth>0 && i===ids.Face && d.vertexPositions[ids.Nose]?.length===72 &&
             d.opacities[i]>.99 && !this.isGeneratingMask() && !this.getClippingContextBufferForDraw()){
             original.call(this,m,i);
+            this[r12FlushMeshes]?.();
             brush.draw(this,this.getModelColorWithOpacity(1).a,cheeks(d.vertexPositions[ids.Nose]),face.warmth*face.weight);
             return;
         }
@@ -363,6 +366,7 @@ export async function attachWaveHeart(avatar,url){
                 if(texture){
                     const {tri,palm}=contactMorph(m,ids,part,swap,frame);
                     hands.set(i,tri);
+                    this[r12FlushMeshes]?.();
                     brush.draw(this,this.getModelColorWithOpacity(1).a,tri,0,false,null,null,texture);
                     avatar.outfit?.cuff?.(part,[(palm[0].x+palm.at(-1).x)/2,(palm[0].y+palm.at(-1).y)/2]);
                     return;
@@ -388,6 +392,7 @@ export async function attachWaveHeart(avatar,url){
                 const texture=(data.entry || source.directed.illustrated?.nativePalms) && this.getBindedTextures?.().getValue(m.getDrawableTextureIndex(base));
                 const tri=tessellate(data);
                 hands.set(i,tri);
+                this[r12FlushMeshes]?.();
                 brush.draw(this,this.getModelColorWithOpacity(1).a,tri,0,!!source.directed.illustrated,data.entry,texture,null,data);
                 avatar.outfit?.cuff?.(part,[data.x,data.y],data.elbow);
                 return;

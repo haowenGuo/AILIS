@@ -1,8 +1,8 @@
 <div align="center">
   <img width="156" alt="AILIS" src="Resources/Emotes/ailis/wave.png">
-  <h1>AILIS · 1.8.0</h1>
+  <h1>AILIS · 1.8.2</h1>
   <p><strong>대화와 작업을 함께하는 데스크톱 AI 동반자.</strong></p>
-  <p><a href="https://github.com/haowenGuo/AILIS/releases/tag/v1.8.0"><strong>다운로드</strong></a> · <a href="docs/releases/v1.8.0.md">릴리스 노트</a> · <a href="docs/README.md">안내서</a></p>
+  <p><a href="https://github.com/haowenGuo/AILIS/releases/tag/v1.8.2"><strong>다운로드</strong></a> · <a href="docs/releases/v1.8.2.md">릴리스 노트</a> · <a href="docs/README.md">안내서</a></p>
   <p><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a></p>
 </div>
 

@@ -1,6 +1,13 @@
 // Shared build-time allowlist, consumed by both desktop release variants.
 const { desktopFiles, assertDesktopBuild } = require('./scripts/production-closure.cjs');
 const { assertBundledAsr } = require('./scripts/bundled-asr-contract.cjs');
+const path = require('node:path');
+// pnpm installs the native addon as a sibling of sherpa-onnx-node. The
+// electron-builder dependency walker can omit this optional platform package.
+const sherpaPlatform = 'sherpa-onnx-' + (process.platform === 'win32' ? 'win' : process.platform) + '-' + process.arch;
+const sherpaDir = path.dirname(require.resolve(sherpaPlatform + '/package.json', {
+    paths: [path.dirname(require.resolve('sherpa-onnx-node'))]
+}));
 module.exports = {
     // Use builder's version-pinned archive extraction on macOS. Copying an
     // already-unpacked npm distribution has produced flattened frameworks.
@@ -10,6 +17,13 @@ module.exports = {
     afterPack: async context => {
         await require('./scripts/bundle-codex-exec.cjs').bundleCodexExec(context);
         await require('./scripts/fix-windows-exe-icon.cjs')(context);
+        if (context.electronPlatformName === 'win32') {
+            // Electron extracting a lone .node from app.asar leaves its DLLs behind.
+            const native = require('node:path').join(context.appOutDir, 'resources', 'app.asar.unpacked', 'node_modules', sherpaPlatform);
+            for (const lib of ['sherpa-onnx.node', 'sherpa-onnx-c-api.dll', 'onnxruntime.dll']) {
+                await require('node:fs/promises').access(require('node:path').join(native, lib));
+            }
+        }
         if (context.electronPlatformName !== 'darwin') return;
         const fs = require('node:fs/promises');
         const path = require('node:path');
@@ -49,10 +63,13 @@ module.exports = {
     },
     files: [
         'dist/**/*', ...desktopFiles(), 'package.json',
+        { from: sherpaDir, to: 'node_modules/' + sherpaPlatform, filter: ['**/*'] },
         'node_modules/stockfish/package.json',
         'node_modules/stockfish/bin/stockfish-18-lite-single.js',
         'node_modules/stockfish/bin/stockfish-18-lite-single.wasm',
         '!**/*.map',
+        '!node_modules/stockfish/bin/stockfish.wasm',
+        '!node_modules/stockfish/bin/stockfish.js',
         '!node_modules/stockfish/bin/stockfish-*-asm.js',
         ...['stockfish-18', 'stockfish-18-single', 'stockfish-18-lite']
             .flatMap(name => [`!node_modules/stockfish/bin/${name}.js`, `!node_modules/stockfish/bin/${name}.wasm`]),

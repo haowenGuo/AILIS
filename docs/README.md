@@ -1,6 +1,6 @@
 # AILIS 1.8 使用和开发手册
 
-[新版变化](releases/v1.8.0.md) · [安装与首次使用](guide/desktop.md) · [R12 与 V3](design/agent-runtime.md) · [可编辑外围](engineering/editable-periphery.md) · [评测与复算](evaluation.zh-CN.md)
+[新版变化](releases/v1.8.2.md) · [安装与首次使用](guide/desktop.md) · [R12 与 V3](design/agent-runtime.md) · [可编辑外围](engineering/editable-periphery.md) · [评测与复算](evaluation.zh-CN.md)
 
 ## 使用指南
 

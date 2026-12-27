@@ -34,6 +34,8 @@ async function build() {
         'electron/ailis-platform-adapter.cjs','electron/ailis-local-patch.cjs','electron/local-asr-manager.cjs',
         'electron/voice-runtime-bootstrap.cjs','electron/desktop_asr_worker.py',
         'electron/preload.cjs','electron/ailis-task-interaction.cjs','electron/ailis-task-file-diff.cjs',
+        'electron/live/host.cjs','electron/live/director.cjs','electron/live/preload.cjs','electron/live/stream-asr.cjs',
+        'electron/ailis-transcript-codec.cjs','electron/chatgpt-plan.cjs','electron/chatgpt-desktop.cjs','electron/chatgpt-responses.cjs',
         'electron/codex-native-instructions.cjs','electron/prompts/codex-gpt-5.6.instructions.md',
         'electron/desktop-llm-provider.cjs','electron/ailis-provider-diagnostics.cjs',
         'electron/ailis-vision-model-router.cjs','electron/codex-model-bridge.cjs',
@@ -42,6 +44,7 @@ async function build() {
     await fs.mkdir(release,{recursive:true});
     await fs.writeFile(path.join(release,`source-identity-${key}.json`),JSON.stringify(identity,null,2));
     await run(process.execPath,[path.join(root,'scripts/prepare-native-node.cjs')]);
+    await run(process.execPath,[path.join(root,'scripts/prepare-live-asr.mjs'),'--verify']);
     await pnpm('build:desktop');
     const smokeArgs=['--test','tests/periphery-v17-smoke.cjs'];
     if(process.platform==='linux')await run('xvfb-run',['-a',process.execPath,...smokeArgs]);
@@ -101,6 +104,7 @@ async function verify({unpacked=false}={}) {
     const resources=path.join(packageDir,process.platform==='darwin'?'Contents/Resources':'resources');
     const executable=path.join(packageDir,process.platform==='darwin'?'Contents/MacOS/AILIS':process.platform==='win32'?'AILIS.exe':'ailis');
     const env={ELECTRON_RUN_AS_NODE:'1'};
+    await run(executable,[path.join(root,'tests/live-asr-package.cjs')],env);
     await run(executable,[path.join(root,'scripts/probe-native-package.cjs'),packageDir,path.join(release,`source-identity-${key}.json`),path.join(reportDir,'package-identity.json')],env);
     await run(executable,[path.join(root,'scripts/test-clean-runtime.mjs'),'--module-root',path.join(resources,'app.asar/electron'),
         '--output',path.join(reportDir,'packaged-cold-runtime.json'),'tests/ailis-clean-environment.test.mjs'],env);

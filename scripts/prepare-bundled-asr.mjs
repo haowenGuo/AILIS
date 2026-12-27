@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { includeAsrFile } from './asr-file-filter.mjs';
 
 // Build-time provisioning only. Never install anything on an end user's system.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -97,7 +98,7 @@ async function main() {
     await fs.cp(pythonRoot, path.join(output, 'python'), { recursive: true, dereference: true, errorOnExist: true, force: false,
         filter: file => copyFilter(pythonRoot, file) });
     await fs.cp(targetDeps, path.join(output, 'site-packages'), { recursive: true, dereference: true, errorOnExist: true, force: false,
-        filter: file => copyFilter(targetDeps, file) });
+        filter: file => copyFilter(targetDeps, file) && includeAsrFile(path.relative(targetDeps,file), process.platform) });
     const repository = path.join(output, 'asr-cache/models--openai--whisper-small');
     const snapshot = path.join(repository, 'snapshots', revision);
     await fs.mkdir(snapshot, { recursive: true });

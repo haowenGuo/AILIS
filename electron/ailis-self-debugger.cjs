@@ -1,4 +1,5 @@
 const fsp = require('fs/promises');
+const { readRows } = require('./ailis-transcript-codec.cjs');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { getToolContractPromptText } = require('./ailis-tool-contracts.cjs');
@@ -407,19 +408,7 @@ class AILISSelfDebugger {
         if (!transcriptPath) {
             return null;
         }
-        const raw = await fsp.readFile(transcriptPath, 'utf8');
-        const items = raw
-            .split(/\r?\n/)
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .map((line) => {
-                try {
-                    return JSON.parse(line);
-                } catch {
-                    return { raw: line };
-                }
-            })
-            .slice(-maxItems);
+        const items = await readRows(transcriptPath, maxItems);
         return {
             id: `transcript:${runId}`,
             type: 'transcript',

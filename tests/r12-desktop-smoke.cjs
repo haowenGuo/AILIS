@@ -443,8 +443,9 @@ app.whenReady().then(async()=>{
           active:m.state.currentGroup??null,pending:m.state.reservedIdleGroup??null};
       })()`);
       assert.deepEqual(status,{custom:true,groups:[],active:null,pending:null});
-      const idle=await js('window.avatar.definition.FileReferences.Motions.Idle[0].File');
-      assert.equal(assetRequests.filter(name=>name==='Resources/AilisR12/model/'+idle).length,1,'Idle must load only once');
+      assert.equal(assetRequests.filter(name=>name==='Resources/AilisR12/runtime/motions.f32').length,1,'Load exactly one packed motion bank');
+      assert.deepEqual(assetRequests.filter(name=>name.endsWith('.motion3.json')),[],'Do not also load the individual clips');
+      assert.equal(await js('window.avatar.performanceRig.clips.size'),21);
     };
     await checkSinglePlayer();
     if (petCheck) {

@@ -7,6 +7,7 @@ const { assertRealPathInside, initializeOwnedWorkspace, isFullControlContext, pr
 const { applyLocalPatch, parseLocalPatch, patchBodyToText, applyUpdatePatchText } = require('./ailis-local-patch.cjs');
 const { EventEmitter } = require('events');
 const { randomUUID } = require('crypto');
+const { tailStart, scanLines, digest: transcriptDigest } = require('./ailis-transcript-codec.cjs');
 const { pathToFileURL } = require('url');
 const { approxTokenCount, summarizeForModel } = require('./ailis-runtime-budget.cjs');
 const {
@@ -1947,6 +1948,7 @@ class AILISGateway extends EventEmitter {
     }
 
     replayRawMemory(options = {}) {
+        if (this.rawMemoryLedger?.replayPage) return this.rawMemoryLedger.replayPage(options || {});
         return this.rawMemoryLedger?.replay?.(options || {}) || {
             ok: false,
             status: 'raw_memory_not_configured',
@@ -2323,7 +2325,7 @@ class AILISGateway extends EventEmitter {
         }
 
         if (url.pathname === '/raw-memory/replay' && req.method === 'GET') {
-            this.sendJson(res, 200, this.replayRawMemory({
+            this.sendJson(res, 200, await this.replayRawMemory({
                 sessionId: url.searchParams.get('sessionId') || '',
                 runId: url.searchParams.get('runId') || '',
                 type: url.searchParams.get('type') || '',
@@ -5594,6 +5596,18 @@ class AILISGateway extends EventEmitter {
     async appendAudit(entry) {
         await fsp.mkdir(this.auditDir, { recursive: true });
         const safeEntry = redactObject(entry);
+        // Keep the original inline on errors, legacy paths or a redaction
+        // mismatch. A run ID alone is not evidence that this state was saved.
+        if (safeEntry.type === 'agent.run') {
+            const refs = this.runtime?.auditCheckpoints;
+            const ref = refs?.get(safeEntry.runId);
+            const checkpoint = safeEntry.context?.initialContextManagerCheckpoint;
+            if (ref && checkpoint && transcriptDigest(JSON.stringify(checkpoint)) === ref.sha256) {
+                delete safeEntry.context.initialContextManagerCheckpoint;
+                safeEntry.context.initialContextManagerCheckpointRef = ref;
+            }
+            refs?.delete(safeEntry.runId);
+        }
         const line = JSON.stringify({
             ts: Date.now(),
             iso: new Date().toISOString(),
@@ -5605,20 +5619,16 @@ class AILISGateway extends EventEmitter {
     }
 
     async readAuditEntries(limit = 100) {
-        const boundedLimit = Math.min(Math.max(Number(limit) || 100, 1), 1000);
+        const boundedLimit = Math.trunc(Math.min(Math.max(Number(limit) || 100, 1), 1000));
         try {
-            const text = await fsp.readFile(this.auditLogPath, 'utf8');
-            return text
-                .split(/\r?\n/)
-                .filter(Boolean)
-                .slice(-boundedLimit)
-                .map((line) => {
-                    try {
-                        return JSON.parse(line);
-                    } catch {
-                        return { raw: line };
-                    }
-                });
+            const at = await tailStart(this.auditLogPath, boundedLimit);
+            const entries = [];
+            await scanLines(this.auditLogPath, null, line => {
+                const text = line.endsWith('\r') ? line.slice(0, -1) : line;
+                try { entries.push(JSON.parse(text)); }
+                catch { entries.push({ raw: text }); }
+            }, at);
+            return entries.slice(-boundedLimit);
         } catch {
             return [];
         }
@@ -5680,9 +5690,11 @@ class AILISGateway extends EventEmitter {
         const sortedRuns = [...runs.values()]
             .sort((a, b) => (b.ts || 0) - (a.ts || 0))
             .slice(0, boundedLimit);
-        await Promise.all(sortedRuns.map(async (run) => {
+        const checkPause = async (run) => {
             try {
-                const transcript = await this.runtime.readTranscript(run.runId, 500);
+                const transcript = await this.runtime.readTranscript(run.runId, 500, {
+                    types: ['turn.completed', 'agent.final', 'agent.blocked', 'approval.requested', 'agent.debug.paused']
+                });
                 const transcriptItems = transcript.items || [];
                 const finalItem = [...transcriptItems].reverse().find((item) =>
                     ['turn.completed', 'agent.final', 'agent.blocked', 'approval.requested'].includes(item.type)
@@ -5705,7 +5717,10 @@ class AILISGateway extends EventEmitter {
             } catch {
                 // The list should stay usable even if an old transcript was rotated or is malformed.
             }
-        }));
+        };
+        for (let offset = 0; offset < sortedRuns.length; offset += 4) {
+            await Promise.all(sortedRuns.slice(offset, offset + 4).map(checkPause));
+        }
 
         return {
             ok: true,
@@ -6009,6 +6024,8 @@ class AILISGateway extends EventEmitter {
         const transcript = await this.runtime.readTranscript(id, Number(options.transcriptLimit || 2000));
         const transcriptItems = transcript.items || [];
         const auditEntries = (await this.readAuditEntries(1000)).filter((entry) => isRunAuditEntry(entry, id));
+        // Timeline summaries don't need the saved request context. The audit
+        // reference addresses its exact bytes even outside the transcript tail.
         const events = this.eventLog.filter((event) => isRunGatewayEvent(event, id));
         const timeline = this.buildRunTimeline({ transcriptItems, events, auditEntries });
         const rounds = this.buildRunRounds(transcriptItems);

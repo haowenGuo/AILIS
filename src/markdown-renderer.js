@@ -32,6 +32,74 @@ export function setMarkdownContent(target, value, options = {}) {
     target.replaceChildren(fragment);
 }
 
+// A live draft may change the last block (tables, fences, lists, etc.).
+// Commit only whole top-level blocks separated from the next by a blank
+// line. References can change earlier text: reparse those drafts as a unit.
+const draftBlocks = new WeakMap();
+export function setDraftMarkdown(target, value, options = {}) {
+    const text = normalizeMarkdownSource(value);
+    const previous = draftBlocks.get(target);
+    if (previous && text === target.__ailisMessageContent) return;
+    // Only reference definitions can retroactively resolve a link in a
+    // committed block. markdown-it requires the literal "]:". Inline links,
+    // array indexing and ordinary brackets are not definitions. Keep the
+    // full-parse fallback even when a definition arrives across two chunks.
+    const incremental = !text.includes(']:');
+    const keep = incremental && previous && text.startsWith(target.__ailisMessageContent);
+    const offset = keep ? previous.offset : 0;
+    const count = keep ? previous.count : 0;
+    const tail = text.slice(offset);
+    const tokens = markdownParser.parse(tail, {});
+    let split = 0, advance = 0;
+    if (incremental) {
+        const starts = [0];
+        for (let i = tail.indexOf('\n'); i >= 0; i = tail.indexOf('\n', i + 1)) starts.push(i + 1);
+        for (let i = tokens.length - 1; i > 0; i--) {
+            const block = tokens[i];
+            if (block.level || !block.map || block.nesting < 0) continue;
+            const at = starts[block.map[0]];
+            if (at && tail.slice(starts[block.map[0] - 1], at).trim() === '') {
+                split = i;
+                advance = at;
+                break;
+            }
+        }
+    }
+    // Reuse a streaming code block only after markdown-it confirms the
+    // structure and language. HTML has its own preview lifecycle and size cap.
+    const fence = incremental && tokens.length === split + 1 && tokens[split].type === 'fence' &&
+        !/^html?(?:\s|$)/i.test(tokens[split].info.trim()) ? tokens[split] : null;
+    if (keep && !split && fence && previous.code?.parentElement?.parentElement === target.lastChild &&
+        previous.info === fence.info && previous.markup === fence.markup) {
+        const code = previous.code;
+        const current = code.firstChild;
+        if (current?.nodeType === 3 && fence.content.startsWith(current.data)) {
+            current.appendData(fence.content.slice(current.length));
+        } else {
+            code.textContent = fence.content;
+        }
+        target.__ailisMessageContent = text;
+        return;
+    }
+    const fragment = document.createDocumentFragment();
+    const render = { enableAilisEmotes: true, ...options };
+    if (split) appendTokens(fragment, tokens.slice(0, split), render);
+    const stable = count + fragment.childNodes.length;
+    appendTokens(fragment, tokens.slice(split), render);
+    if (!previous) {
+        target.dataset.contentFormat = 'markdown';
+        target.classList.add('message-markdown');
+    }
+    while (target.childNodes.length > count) target.lastChild.remove();
+    target.append(fragment);
+    target.__ailisMessageContent = text;
+    draftBlocks.set(target, {
+        offset: offset + advance, count: stable,
+        code: fence ? target.lastChild.querySelector('pre > code') : null,
+        info: fence?.info, markup: fence?.markup
+    });
+}
+
 const element = (tag, className, text) => {
     const result = document.createElement(tag);
     if (className) result.className = className;
@@ -55,7 +123,7 @@ function appendTokens(root, tokens, options) {
             const block = element('div', 'markdown-code-block'); const header = element('div', 'markdown-code-header');
             const language = token.info.trim().split(/\s+/)[0];
             header.append(element('span', '', language || '代码'), action('复制代码', async event => {
-                try { await navigator.clipboard.writeText(token.content); event.target.textContent = '已复制'; }
+                try { await navigator.clipboard.writeText(code.textContent); event.target.textContent = '已复制'; }
                 catch { event.target.textContent = '复制失败，请手动选择'; }
             }));
             const pre = element('pre'); const code = element('code', '', token.content);

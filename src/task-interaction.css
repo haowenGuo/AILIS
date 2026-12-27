@@ -1,7 +1,9 @@
 /* Additive task controls only. Existing chat-panel.css owns the window,
    branding, message bubbles, typography, colors and composer. */
 .task-composer-submit { display:flex; gap:8px; align-items:center; }
-.task-run { display:flex; flex-direction:column; gap:16px; width:100%; min-width:0; }
+/* History scrolls instead of shrinking to fit. Size each turn from its own
+   content, avoiding a flex-shrink pass over the other turns on each delta. */
+.task-run { flex:none; display:flex; flex-direction:column; gap:16px; width:100%; min-width:0; }
 .task-progress .message-markdown > :first-child { margin-top:0; }
 .task-progress .message-markdown > :last-child { margin-bottom:0; }
 .task-plan { font-size:13px; color:var(--text-secondary,#73737b); overflow-wrap:anywhere; }

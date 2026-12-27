@@ -60,6 +60,7 @@ class DesktopR12 extends Live2DModelSystem {
 export function createR12() {
     const resource = name => window.ailisDesktop.resourceUrl('Resources/AilisR12/'+name);
     return new DesktopR12({dedicatedCanvas:true,character:{modelUrl:resource('model/Ailis.model3.json'),
+        motionCacheUrl:resource('runtime/motions.f32'),
         waveHeartUrl:resource('model/WaveHeart.png'),
         connectMaid,
         live2dRuntime:{coreUrl:resource('runtime/core.js'),vendorUrl:resource('runtime/vendor.js')}}});

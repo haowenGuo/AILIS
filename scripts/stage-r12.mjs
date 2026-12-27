@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
+import {compileR12Motion} from './compile-r12-motion.mjs';
 const require = createRequire(import.meta.url);
 const inventory = require('../runtime/r12-inventory.json');
 const {verifyR12} = require('./r12-inventory.cjs');
@@ -14,7 +15,8 @@ const urls = {
     'runtime/vendor.js':'https://raw.githubusercontent.com/A8Chann/dsh-pet-live2d/33af35439802d0558a1c5d98528256679070aa21/dsh-live2d-pet/lib/live2d-vendor.js'
 };
 for (const [name, digest] of Object.entries(inventory.files)) {
-    const bytes = name.startsWith('model/')
+    const bytes = name === 'runtime/motions.f32' ? await compileR12Motion(path.join(target,'model'))
+        : name.startsWith('model/')
         ? await fs.readFile(path.join(root,'Resources','AilisR12',name.slice(6)))
         : process.env.AILIS_R12_RUNTIME_DIR
             ? await fs.readFile(path.join(process.env.AILIS_R12_RUNTIME_DIR,path.basename(name)))

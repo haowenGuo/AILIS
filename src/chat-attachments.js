@@ -1,4 +1,4 @@
-const MAX_VISION_ATTACHMENTS = 3;
+export const MAX_VISION_ATTACHMENTS = 3;
 const MAX_FILE_ATTACHMENTS = 12;
 
 function normalizeString(value, fallbackValue = '') {

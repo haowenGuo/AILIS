@@ -515,10 +515,13 @@ function parseAssistantReply(rawText) {
     return {
         rawText: raw,
         displayText,
-        speechText: extractTtsSpeechTextFromDisplay(displayText),
         action,
         expression
     };
+}
+
+export function assistantDisplayText(text) {
+    return parseAssistantReply(normalizeMarkdownSource(text, '任务执行完成。')).displayText;
 }
 
 export function toAssistantPayload(text, extra = {}) {
@@ -529,7 +532,7 @@ export function toAssistantPayload(text, extra = {}) {
         display_text: parsed.displayText,
         display_format: 'markdown',
         contentFormat: 'markdown',
-        speech_text: normalizeTtsSpeechText(extra.speechText || extra.speech_text) || parsed.speechText,
+        speech_text: normalizeTtsSpeechText(extra.speechText || extra.speech_text) || extractTtsSpeechTextFromDisplay(parsed.displayText),
         bubble_text: normalizeText(extra.bubbleText || extra.bubble_text) || parsed.displayText,
         action: parsed.action || extra.action || null,
         expression: parsed.expression || extra.expression || null,

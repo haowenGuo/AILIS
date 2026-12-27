@@ -15,13 +15,16 @@ const CATALOG = '__task_interaction_sessions_v1__';
 const fail = (status, error) => ({ ok: false, status, error });
 
 class AILISTaskInteraction extends EventEmitter {
-    constructor({ rootDir, gateway, getSettings = () => ({}), getLegacyHistory = () => null }) {
+    constructor({ rootDir, gateway, getSettings = () => ({}), getLegacyHistory = () => null, asyncJournal = false }) {
         super();
+        this.asyncJournal = asyncJournal;
+        this.writes = new Map();
         this.root = path.resolve(rootDir);
         this.gateway = gateway;
         this.getSettings = getSettings;
         this.getLegacyHistory = getLegacyHistory;
         this.sessions = new Map();
+        this.replays = new Map();
         this.active = new Map();
         this.pendingUserInputs = new Map();
         this.serial = new Map();
@@ -37,19 +40,39 @@ class AILISTaskInteraction extends EventEmitter {
         gateway.taskInteraction = this;
     }
 
-    load(sessionId) {
+    newState(sessionId, release) {
         if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 200) throw new Error('无效会话标识');
-        if (this.sessions.has(sessionId)) return this.sessions.get(sessionId);
-        const release = this.locks.acquireSession(sessionId);
         const file = path.join(this.root, `${hash(sessionId)}.jsonl`);
-        const state = { sessionId, seq: 0, runs: [], receipts: {}, file, release };
+        return { sessionId, seq: 0, runs: [], byId: new Map(), changed: new Map(), dynamic: new Set(), receipts: {}, file,
+            release: release || this.locks.acquireSession(sessionId) };
+    }
+
+    load(sessionId) {
+        if (this.sessions.has(sessionId)) return this.sessions.get(sessionId);
+        // A synchronous producer can overtake a cold IPC read. Transfer the
+        // original lease, never publish a partly reduced state or wait on IPC.
+        const pending = this.replays.get(sessionId);
+        const state = this.newState(sessionId, pending?.state.release);
+        if (pending) {
+            this.replays.delete(sessionId);
+            pending.stream.destroy();
+        }
+        const {file, release} = state;
         try {
             if (fs.existsSync(file)) {
                 const data = fs.readFileSync(file, 'utf8');
                 // Do not silently erase a damaged or interrupted journal write.
                 for (const line of data.split('\n').filter(Boolean)) this.reduce(state, JSON.parse(line));
             }
+        } catch (error) { release(); throw error; }
+        return this.activate(state);
+    }
+
+    activate(state) {
+        const {sessionId, release} = state;
+        try {
             this.sessions.set(sessionId, state);
+            state.activating = true;
             if (state.seq === 0 && sessionId !== CATALOG) {
                 const legacy = this.getLegacyHistory(sessionId)?.messages || [];
                 if (legacy.length) this.record(sessionId, { type: 'run.add', run: {
@@ -68,46 +91,183 @@ class AILISTaskInteraction extends EventEmitter {
                 this.record(sessionId, { type: 'run.patch', runId: run.id,
                     patch: { status: 'unknown', endedAt: Date.now(), error: '宿主已重启，无法确认旧任务是否退出。未处理的追加没有自动重放。' } });
             }
+            state.activating = false;
             return state;
         } catch (error) { this.sessions.delete(sessionId); release(); throw error; }
     }
 
+    // IPC readers share one cold replay. A list preview of an unopened
+    // session neither imports legacy history nor changes recovery records.
+    prepare(sessionId, preview = false) {
+        if (this.disposed) return Promise.reject(new Error('任务宿主已关闭'));
+        if (this.sessions.has(sessionId)) return Promise.resolve(this.sessions.get(sessionId));
+        let job = this.replays.get(sessionId);
+        if (!job) {
+            const state = this.newState(sessionId);
+            const stream = fs.createReadStream(state.file, { encoding: 'utf8', highWaterMark: 128 * 1024 });
+            job = { state, stream, preview };
+            this.replays.set(sessionId, job);
+            job.promise = this.replay(job);
+        } else if (!preview) job.preview = false;
+        return job.promise;
+    }
+
+    async replay(job) {
+        const {state, stream} = job;
+        const {sessionId} = state;
+        let tail = '', failure;
+        const owns = () => this.replays.get(sessionId) === job;
+        try {
+            let deadline = performance.now() + 4;
+            for await (const chunk of stream) {
+                if (!owns()) break;
+                const lines = chunk.split('\n');
+                lines[0] = tail + lines[0];
+                tail = lines.pop();
+                for (const line of lines) if (line) this.reduce(state, JSON.parse(line));
+                if (performance.now() >= deadline) {
+                    await new Promise(resolve => setImmediate(resolve));
+                    deadline = performance.now() + 4;
+                }
+            }
+            if (tail && owns()) this.reduce(state, JSON.parse(tail));
+        } catch (error) {
+            if (error.code !== 'ENOENT' || stream.bytesRead) failure = error;
+        }
+        if (!owns()) {
+            if (!this.disposed && this.sessions.has(sessionId)) return this.sessions.get(sessionId);
+            throw failure || new Error('会话读取已中断');
+        }
+        this.replays.delete(sessionId);
+        if (failure || job.preview) {
+            state.release();
+            if (failure) throw failure;
+            return state;
+        }
+        return this.activate(state);
+    }
+
     reduce(state, event) {
         if (event.sessionId !== state.sessionId || event.seq !== state.seq + 1) throw new Error('任务记录序号不连续');
-        if (event.type === 'run.add') state.runs.push(event.run);
+        state.visualSeq ||= new WeakMap();
+        if (event.type === 'run.add') {
+            state.runs.push(event.run);
+            state.byId.set(event.run.id, event.run);
+            state.changed.set(event.run, event.seq);
+            state.visualSeq.set(event.run, event.seq);
+            if (event.run.items.some(item => item.kind === 'self_change')) state.dynamic.add(event.run);
+        }
         if (event.type === 'session.select') {
             state.currentSessionId = event.targetSessionId;
             state.sessionIds ||= [];
             if (!state.sessionIds.includes(event.targetSessionId)) state.sessionIds.push(event.targetSessionId);
         }
         if (event.type === 'receipt' || event.type === 'input') state.receipts[event.receipt.clientMessageId] = event.receipt;
-        const run = state.runs.find(run => run.id === event.runId);
+        const run = state.byId.get(event.runId);
+        if (run) state.changed.set(run, event.seq);
         if (run && event.type === 'run.patch') Object.assign(run, event.patch);
+        const tool = event.type === 'item' && event.item?.kind === 'tool';
+        state.lastTool = null;
+        const wasExecuting = tool && run?.items.some(item => item.kind === 'tool' && item.status === 'running');
         if (run && (event.type === 'item' || event.type === 'input')) {
             const old = run.items.find(item => item.id === event.item.id);
             if (old) Object.assign(old, event.item); else run.items.push(event.item);
+            if (tool) state.lastTool = { run, item: old || event.item };
+            if (event.item.kind === 'self_change') state.dynamic.add(run);
         }
         if (run && event.type === 'draft.delta') {
             let item = run.items.find(item => item.id === event.streamId);
             if (!item) { item = { id: event.streamId, kind: 'draft', text: '', status: 'streaming' }; run.items.push(item); }
+            // Offsets only. A missing cursor, intervening event or stream switch
+            // falls back to the ordinary full run, never a guessed text splice.
+            if (state.tail?.item !== item) {
+                state.tail = { run, item, offsets: new Map() };
+                state.visualSeq.set(run, event.seq);
+            }
+            const offsets = state.tail.offsets;
+            offsets.set(state.seq, item.text.length);
+            if (offsets.size > 128) offsets.delete(offsets.keys().next().value);
             item.text += event.delta;
+        } else {
+            state.tail = null;
+            if (run && (!tool || wasExecuting !== run.items.some(i => i.kind === 'tool' && i.status === 'running'))) {
+                state.visualSeq.set(run, event.seq);
+            }
         }
         state.seq = event.seq;
     }
 
-    record(sessionId, body) {
+    record(sessionId, body, preceding = null) {
+        const events = this.recordBatch(sessionId, preceding ? [preceding, body] : [body]);
+        return events.at(-1);
+    }
+
+    // Only combine records already available in the same synchronous operation.
+    // Do not buffer across operations, acknowledge early or change the JSONL schema.
+    recordBatch(sessionId, bodies) {
         if (this.storageErrors.has(sessionId)) throw new Error(this.storageErrors.get(sessionId));
+        if (!bodies.length) return [];
         const state = this.load(sessionId);
-        const event = { ...body, sessionId, seq: state.seq + 1, ts: Date.now() };
+        const start = state.reservedSeq ?? state.seq;
+        const events = bodies.map((body, i) => ({ ...body, sessionId, seq: start + i + 1, ts: Date.now() }));
         // Durable before broadcast/receipt. A journal error must not look like acceptance.
+        let lines;
         try {
-            fs.mkdirSync(this.root, { recursive: true });
+            lines = events.map(event => JSON.stringify(event));
+            // Import/recovery and the session catalog have synchronous readers.
+            // Live desktop jobs reserve sequence numbers but never expose the
+            // corresponding rows or receipts until FileHandle.sync succeeds.
+            if (this.asyncJournal && !state.activating && sessionId !== CATALOG) {
+                this.enqueueWrite(state, lines);
+                return events;
+            }
+            // Acquiring the session lease has already created root/owners.
             const fd = fs.openSync(state.file, 'a');
-            try { fs.writeFileSync(fd, `${JSON.stringify(event)}\n`); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+            try { fs.writeFileSync(fd, lines.join('\n') + '\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
         } catch (error) { this.storageFailure(sessionId, error); throw error; }
-        this.reduce(state, copy(event));
-        this.emit('event', event);
-        return event;
+        // The journal already contains the canonical serialized value. Parse it
+        // once so mutations by subscribers cannot alter persisted state.
+        for (const line of lines) this.reduce(state, JSON.parse(line));
+        for (const event of events) this.emit('event', event);
+        return events;
+    }
+
+    async appendDurable(file, text) {
+        const fd = await fs.promises.open(file, 'a');
+        try {
+            await fd.writeFile(text, 'utf8');
+            await fd.sync();
+        } finally { await fd.close(); }
+    }
+
+    enqueueWrite(state, lines) {
+        const { sessionId } = state;
+        state.reservedSeq = (state.reservedSeq ?? state.seq) + lines.length;
+        const prior = this.writes.get(sessionId) || Promise.resolve();
+        const pending = prior.then(async () => {
+            if (this.storageErrors.has(sessionId)) return;
+            await this.appendDurable(state.file, lines.join('\n') + '\n');
+            const committed = lines.map(line => JSON.parse(line));
+            for (const event of committed) this.reduce(state, event);
+            // A draft contributes a string only. Other events may contain
+            // objects retained by the reducer; isolate those from subscribers.
+            for (const [i, event] of committed.entries()) {
+                this.emit('event', event.type === 'draft.delta' ? event : JSON.parse(lines[i]));
+            }
+        }).catch(error => this.storageFailure(sessionId, error)).finally(() => {
+            if (this.writes.get(sessionId) === pending) this.writes.delete(sessionId);
+        });
+        this.writes.set(sessionId, pending);
+    }
+
+    async drain(sessionId) {
+        const pending = this.writes.get(sessionId);
+        if (pending) await pending;
+        if (this.storageErrors.has(sessionId)) throw new Error(this.storageErrors.get(sessionId));
+    }
+
+    async drainAll() {
+        while (this.writes.size) await Promise.all([...this.writes.values()]);
     }
 
     storageFailure(sessionId, error) {
@@ -125,14 +285,54 @@ class AILISTaskInteraction extends EventEmitter {
         this.emit('storage-error', { sessionId, error: message });
     }
 
-    snapshot(sessionId) {
-        const { seq, runs } = this.load(sessionId);
+    snapshot(sessionId, since) {
+        return copy(this.snapshotForIPC(sessionId, since));
+    }
+
+    // Borrowed read-only projection, only for a synchronous ipcMain return:
+    // Electron structured-clones it across the process boundary. In-process
+    // readers must use snapshot() above to obtain an independent object.
+    snapshotForIPC(sessionId, since, summarizeChange, incremental = false) {
+        const { seq, runs, changed, dynamic, visualSeq, tail, byId, lastTool } = this.load(sessionId);
+        const active = this.active.get(sessionId);
+        // The terminal notification can reach a reader before drain() releases
+        // ownership. Never expose an already-finished turn as still running.
+        const activeRunId = active && (!active.finishing || LIVE.has(byId.get(active.id)?.status)) ? active.id : '';
         const storageError = this.storageErrors.get(sessionId) || '';
-        const snapshot = copy({ sessionId, seq, runs, activeRunId: this.active.get(sessionId)?.id || '', storageError });
-        if (storageError) for (const run of snapshot.runs.filter(run => LIVE.has(run.status))) {
-            Object.assign(run, { status: 'unknown', storageError, error: storageError });
+        // Keep the journal and full snapshot API authoritative. Only readers with
+        // a matching session cursor may request changed turns. Self-change cards
+        // have extra host state that can change independently of journal events.
+        const delta = !storageError && Number.isSafeInteger(since) && since >= 0 && since <= seq;
+        // A tool completion should not retransmit a long draft. Only send the
+        // merged item if the reader has every event before it.
+        if (incremental && delta && !dynamic.size && lastTool && since === seq - 1) {
+            return { sessionId, seq, baseSeq: since, activeRunId, storageError, runs: [],
+                revisions: [visualSeq.get(lastTool.run)], toolPatch: { runId: lastTool.run.id, item: lastTool.item } };
         }
-        return snapshot;
+        if (incremental && delta && !dynamic.size && tail?.offsets.has(since)) {
+            const offset = tail.offsets.get(since);
+            if (offset > 0 && tail.item.status === 'streaming') {
+                return { sessionId, seq, baseSeq: since, activeRunId,
+                    storageError, runs: [], draftPatch: { runId: tail.run.id, id: tail.item.id,
+                        offset, text: tail.item.text.slice(offset) } };
+            }
+        }
+        let selected = delta ? runs.filter(run => changed.get(run) > since || dynamic.has(run)) : runs;
+        if (storageError || (summarizeChange && dynamic.size)) {
+            selected = selected.map(run => {
+                let row = run;
+                if (storageError && LIVE.has(run.status)) row = { ...run, status: 'unknown', storageError, error: storageError };
+                if (!summarizeChange || !dynamic.has(run)) return row;
+                return { ...row, items: row.items.map(item => {
+                    if (item.kind !== 'self_change' || !item.change?.id) return item;
+                    try { return { ...item, change: summarizeChange(item.change.id) }; } catch { return item; }
+                }) };
+            });
+        }
+        return { sessionId, seq, activeRunId, storageError,
+            ...(delta ? { baseSeq: since } : {}),
+            ...(incremental && !storageError ? { revisions: selected.map(run =>
+                dynamic.has(run) ? null : visualSeq?.get(run) ?? null) } : {}), runs: selected };
     }
 
     receipt({ sessionId, clientMessageId }) {
@@ -141,36 +341,51 @@ class AILISTaskInteraction extends EventEmitter {
     }
 
     currentSession({ sessionId } = {}) {
-        return this.exclusive(CATALOG, () => {
+        return this.exclusive(CATALOG, async () => {
             const catalog = this.load(CATALOG);
             if (!catalog.currentSessionId) {
                 const target = sessionId && sessionId !== CATALOG ? sessionId : `user_${randomUUID()}`;
-                this.load(target);
+                await this.prepare(target);
                 this.record(CATALOG, { type: 'session.select', targetSessionId: target });
             }
             return { sessionId: catalog.currentSessionId };
         });
     }
 
+    sessionEntry({sessionId, runs}) {
+        const isUser = item => item.kind === 'user';
+        const first = runs.find(run => run.items.some(isUser))?.items.find(isUser);
+        return { sessionId, title: first?.text.slice(0, 70) || '新对话',
+            updatedAt: runs.at(-1)?.endedAt || runs.at(-1)?.startedAt || 0, runCount: runs.filter(run => run.kind !== 'history').length };
+    }
+
     sessionList() {
         const catalog = this.load(CATALOG);
-        return { currentSessionId: catalog.currentSessionId || '', sessions: [...(catalog.sessionIds || [])].reverse().map(sessionId => {
-            const { runs } = this.snapshot(sessionId);
-            return { sessionId, title: runs.flatMap(run => run.items).find(item => item.kind === 'user')?.text.slice(0, 70) || '新对话',
-                updatedAt: runs.at(-1)?.endedAt || runs.at(-1)?.startedAt || 0, runCount: runs.filter(run => run.kind !== 'history').length };
-        }) };
+        return { currentSessionId: catalog.currentSessionId || '', sessions: [...(catalog.sessionIds || [])].reverse()
+            .map(sessionId => this.sessionEntry(this.load(sessionId))) };
+    }
+
+    async sessionListForIPC() {
+        const catalog = this.load(CATALOG);
+        const sessions = [];
+        for (const id of [...(catalog.sessionIds || [])].reverse()) {
+            sessions.push(this.sessionEntry(await this.prepare(id, true)));
+        }
+        return { currentSessionId: catalog.currentSessionId || '', sessions };
     }
 
     switchSession({ expectedSessionId, targetSessionId, createNew = false }) {
-        return this.exclusive(CATALOG, () => {
+        return this.exclusive(CATALOG, async () => {
             const catalog = this.load(CATALOG);
             if (!catalog.currentSessionId || expectedSessionId !== catalog.currentSessionId) return fail('session_conflict', '会话已切换，请刷新后重试');
-            const current = this.snapshot(expectedSessionId);
-            if (this.active.size || this.gateway.activeUnifiedTurns?.size || current.storageError || current.runs.some(run => run.status === 'unknown'))
+            const current = await this.prepare(expectedSessionId);
+            const busy = () => this.active.size || this.writes.size || this.gateway.activeUnifiedTurns?.size || this.storageErrors.has(expectedSessionId) || current.runs.some(run => run.status === 'unknown');
+            if (busy())
                 return fail('session_busy', '请先等待当前任务结束，或停止并确认退出，再切换会话');
             const target = createNew ? `user_${randomUUID()}` : targetSessionId;
             if (!createNew && !(catalog.sessionIds || []).includes(target)) return fail('invalid_session', '目标不在本地会话列表中');
-            this.load(target);
+            await this.prepare(target);
+            if (busy()) return fail('session_busy', '请先等待当前任务结束，或停止并确认退出，再切换会话');
             this.record(CATALOG, { type: 'session.select', targetSessionId: target });
             return { ok: true, sessionId: target };
         });
@@ -178,7 +393,10 @@ class AILISTaskInteraction extends EventEmitter {
 
     exclusive(sessionId, operation) {
         const prior = this.serial.get(sessionId) || Promise.resolve();
-        const next = prior.catch(() => {}).then(operation);
+        const next = prior.catch(() => {}).then(operation).then(async result => {
+            if (this.writes.has(sessionId)) await this.drain(sessionId);
+            return result;
+        });
         this.serial.set(sessionId, next);
         next.finally(() => { if (this.serial.get(sessionId) === next) this.serial.delete(sessionId); }).catch(() => {});
         return next;
@@ -202,7 +420,7 @@ class AILISTaskInteraction extends EventEmitter {
             const active = this.active.get(sessionId);
             const proactive = input.kind === 'proactive';
             if (proactive && (active || expectedRunId)) return fail('session_busy', '用户任务正在执行，本次主动搭话已跳过');
-            if (active && (active.id !== expectedRunId || active.stopping)) return fail('run_conflict', '任务状态已改变，草稿已保留，请刷新后重试');
+            if (active && (active.id !== expectedRunId || active.stopping || active.finishing)) return fail('run_conflict', '任务状态已改变，草稿已保留，请刷新后重试');
             if (active && [...this.pendingUserInputs.values()].some(pending => pending.run === active && !pending.asynchronous)) {
                 return fail('user_input_required', '请先在问题下方回答或取消；当前输入已保留');
             }
@@ -216,11 +434,12 @@ class AILISTaskInteraction extends EventEmitter {
             const id = active?.id || `agent_${randomUUID()}`;
             const receipt = { ok: true, status: active ? 'queued' : 'accepted', sessionId, runId: id,
                 clientMessageId, fingerprint, startsNewRun: !active, followedEndedRun: !active && Boolean(expectedRunId) };
-            if (!active) this.record(sessionId, { type: 'run.add', run: { id, kind: proactive ? 'proactive' : 'task', status: 'starting', startedAt: Date.now(), items: [] } });
+            const begin = active ? null : { type: 'run.add', run: { id, kind: proactive ? 'proactive' : 'task', status: 'starting', startedAt: Date.now(), items: [] } };
             // Message body and receipt are one durable record: a lost IPC reply
             // can never acknowledge an input whose body was not persisted.
             this.record(sessionId, { type: 'input', receipt, runId: id, item: { id: clientMessageId, kind: proactive ? 'progress' : 'user', text: proactive ? '主动搭话 · 使用当前会话' : text,
-                status: active ? 'queued' : 'accepted', attachments: savedAttachments, createdAt: Date.now() } });
+                status: active ? 'queued' : 'accepted', attachments: savedAttachments, createdAt: Date.now() } }, begin);
+            if (this.asyncJournal) await this.drain(sessionId);
             const request = { sessionId, runId: id, message: text, attachments: attachments.map(({ dataUrl, ...metadata }) => metadata),
                 modelImageAttachments: attachments.filter(a => /^data:image\//.test(a.dataUrl || '')).map(a => ({ image_url: a.dataUrl, detail: 'original' })),
                 agentLoop: 'llm', directToolExecutor: true,
@@ -260,6 +479,8 @@ class AILISTaskInteraction extends EventEmitter {
                     catch { running.exitConfirmed = false; }
                 }
                 this.flush(running);
+                running.finishing = true;
+                if (this.asyncJournal) await this.drain(sessionId);
                 const stopped = running.stopping || result?.status === 'interrupted';
                 const status = stopped ? (running.exitConfirmed === false ? 'unknown' : 'stopped') : result?.ok === true && result?.status === 'completed' ? 'completed' : 'failed';
                 const finalText = result?.displayText || result?.text || '';
@@ -276,9 +497,10 @@ class AILISTaskInteraction extends EventEmitter {
                 for (const pending of this.pendingUserInputs.values()) {
                     if (pending.run === running && pending.asynchronous) pending.finish(null, 'cancelled');
                 }
-                this.active.delete(sessionId);
                 this.record(sessionId, { type: 'run.patch', runId: id, patch: { status, endedAt: Date.now(),
                     error: status === 'unknown' ? '无法确认本任务的命令进程已经退出，请人工检查。' : status === 'failed' ? result?.error?.message || result?.error || finalText || `执行未完成：${result?.status || 'unknown'}` : '' } });
+                if (this.asyncJournal) await this.drain(sessionId);
+                this.active.delete(sessionId);
             }).catch(error => {
                 // Keep ownership blocked if durable terminal-state recording fails.
                 this.active.set(sessionId, running);
@@ -327,8 +549,12 @@ class AILISTaskInteraction extends EventEmitter {
                         id, status, resolvedAt: Date.now(), ...(response ? { response } : {})
                     } });
                 } catch (error) { reject(error); return; }
-                if (response) resolve(response);
-                else reject(new Error('request_user_input was cancelled before receiving a response'));
+                const settle = () => {
+                    if (response) resolve(response);
+                    else reject(new Error('request_user_input was cancelled before receiving a response'));
+                };
+                if (this.asyncJournal) this.drain(sessionId).then(settle, reject);
+                else settle();
             };
             const abort = () => finish(null, 'cancelled');
             this.pendingUserInputs.set(id, { run, questions, finish, asynchronous });
@@ -417,11 +643,13 @@ class AILISTaskInteraction extends EventEmitter {
             record({ type: 'run.patch', patch: { status: 'running' } });
         }
         if (type === 'agent.llm_call.started') {
-            record({ type: 'run.patch', patch: { activity: '等待模型响应', model: payload.model || '', provider: payload.provider || '' } });
-            const first = this.load(run.sessionId).runs.find(r => r.id === run.id).items.find(item => item.kind === 'user' && item.status === 'accepted');
-            if (first) record({ type: 'item', item: { id: first.id, status: 'included' } });
+            const events = [{ type: 'run.patch', runId: run.id, patch: { activity: '等待模型响应', model: payload.model || '', provider: payload.provider || '' } }];
+            const first = this.load(run.sessionId).byId.get(run.id).items.find(item => item.kind === 'user' && item.status === 'accepted');
+            if (first) events.push({ type: 'item', runId: run.id, item: { id: first.id, status: 'included' } });
+            this.recordBatch(run.sessionId, events);
         }
-        if (type === 'agent.input.included') for (const id of payload.clientMessageIds || []) record({ type: 'item', item: { id, status: 'included' } });
+        if (type === 'agent.input.included') this.recordBatch(run.sessionId, (payload.clientMessageIds || []).map(id =>
+            ({ type: 'item', runId: run.id, item: { id, status: 'included' } })));
         if (type === 'agent.progress.note') {
             this.flush(run);
             record({ type: 'item', item: { id: payload.streamId || randomUUID(), kind: 'progress', text: payload.note || payload.text || '', status: 'observed' } });
@@ -560,28 +788,51 @@ class AILISTaskInteraction extends EventEmitter {
         }
         return safe;
     }
-    readResource({ sessionId, runId, resourceId, format = 'preview' }) {
+    resourceInfo({ sessionId, runId, resourceId, format = 'preview' }) {
         if (!['preview', 'base64'].includes(format)) throw new Error('不支持的资源读取格式');
         if (!/^[a-f0-9]{64}$/.test(resourceId || '')) throw new Error('无效资源标识');
-        const run = this.load(sessionId).runs.find(run => run.id === runId);
+        const run = this.load(sessionId).byId.get(runId);
         const refs = run ? [...run.items.map(item => item.artifactRef), ...run.items.flatMap(item => [item.outputRef, item.beforeRef, item.afterRef, item.diffRef, item.imageRef, ...(item.attachments || []).map(a => a.imageRef)])].filter(Boolean) : [];
         const ref = refs.find(ref => ref.id === resourceId);
         if (!ref) throw new Error('资源不属于此任务');
         const resourcePath = path.join(this.root, 'resources', resourceId);
+        const text = ref.mime.startsWith('text/') || ref.mime === 'application/json';
+        const short = format === 'preview' && text && run.items.some(item => item.artifactRef?.id === resourceId);
+        return { ref, resourcePath, format, text, limit: short ? 1024 * 1024 : 16 * 1024 * 1024 };
+    }
+    readResource(request) {
+        const info = this.resourceInfo(request);
+        const { resourcePath, ref } = info;
         const stat = fs.lstatSync(resourcePath);
         if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16 * 1024 * 1024) throw new Error('此资源过大或不可读取');
         const data = fs.readFileSync(resourcePath);
-        if (hash(data) !== resourceId) throw new Error('资源校验失败');
+        if (hash(data) !== ref.id) throw new Error('资源校验失败');
         if (data.length > 16 * 1024 * 1024) throw new Error('此资源过大，不能内联预览');
+        return this.formatResource(info, data.subarray(0, info.limit), data.length);
+    }
+    formatResource({ref, format, text, limit}, data, size) {
         if (format === 'base64') return { ...ref, base64: data.toString('base64') };
         if (/^image\/(png|jpeg|webp|gif)$/.test(ref.mime)) return { ...ref, dataUrl: `data:${ref.mime};base64,${data.toString('base64')}` };
-        if (ref.mime.startsWith('text/') || ref.mime === 'application/json') {
-            // Existing tool/diff readers retain their full (already bounded) contract.
-            const previewLimit = run.items.some(item => item.artifactRef?.id === resourceId) ? 1024 * 1024 : 16 * 1024 * 1024;
-            const text = data.subarray(0, previewLimit).toString('utf8');
-            return { ...ref, text, truncated: data.length > previewLimit };
-        }
+        if (text) return { ...ref, text: data.toString('utf8'), truncated: size > limit };
         return { ...ref, previewUnavailable: true };
+    }
+    async readResourceForIPC(request) {
+        await this.prepare(request.sessionId);
+        const info = this.resourceInfo(request);
+        const stat = await fs.promises.lstat(info.resourcePath);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16 * 1024 * 1024) throw new Error('此资源过大或不可读取');
+        // Verify all bytes, but retain only the requested preview.
+        const data = Buffer.allocUnsafe(Math.min(stat.size, info.limit));
+        const digest = createHash('sha256');
+        let offset = 0;
+        for await (const chunk of fs.createReadStream(info.resourcePath, {highWaterMark: 256 * 1024})) {
+            if (offset + chunk.length > stat.size) throw new Error('资源校验失败');
+            digest.update(chunk);
+            if (offset < data.length) chunk.copy(data, offset);
+            offset += chunk.length;
+        }
+        if (offset !== stat.size || digest.digest('hex') !== info.ref.id) throw new Error('资源校验失败');
+        return this.formatResource(info, data, offset);
     }
     async readToolOutput({ sessionId, runId, itemId, offset = 0 }) {
         const item = this.load(sessionId).runs.find(run => run.id === runId)?.items.find(item => item.id === itemId && item.kind === 'tool');
@@ -596,10 +847,39 @@ class AILISTaskInteraction extends EventEmitter {
     dispose() {
         if (this.disposed) return;
         this.disposed = true;
+        for (const job of this.replays.values()) {
+            job.stream.destroy();
+            job.state.release();
+        }
+        this.replays.clear();
         for (const pending of [...this.pendingUserInputs.values()]) pending.run.controller.abort('host_disposed');
         this.gateway.off('event', this.listener);
         for (const run of this.active.values()) clearTimeout(run.timer);
-        for (const state of this.sessions.values()) state.release();
+        for (const state of this.sessions.values()) {
+            const pending = this.writes.get(state.sessionId);
+            if (pending) void pending.then(() => state.release());
+            else state.release();
+        }
     }
 }
-module.exports = { AILISTaskInteraction };
+// Chat pulls an authoritative delta using its own cursor. The pet handles
+// lifecycle cues and speech, never raw tool records or provisional text.
+function dispatchTaskEvent(chatWindow, petWindow, event) {
+    const {type, sessionId, seq} = event;
+    const notice = {type, sessionId, seq};
+    if (type === 'storage-error') notice.error = event.error;
+    if (chatWindow && !chatWindow.isDestroyed()) chatWindow.webContents.send('ailis:task-event', notice);
+    if (!petWindow || petWindow.isDestroyed()) return;
+    let payload = notice;
+    if (type === 'run.add') {
+        const {id, kind, status} = event.run;
+        payload = {...notice, run:{id,kind,status}};
+    } else if (type === 'run.patch' && event.patch.status) {
+        payload = {...notice,runId:event.runId,patch:{status:event.patch.status}};
+    } else if ((type === 'input' || type === 'item') && event.item?.text &&
+        ['user','assistant'].includes(event.item.kind)) {
+        payload = {...notice,runId:event.runId,item:event.item};
+    } else if (type !== 'session.select' && type !== 'storage-error') return;
+    petWindow.webContents.send('ailis:task-event',payload);
+}
+module.exports = { AILISTaskInteraction, dispatchTaskEvent };

@@ -378,6 +378,20 @@ def transcribe_sensevoice(
 def handle_request(payload: dict[str, Any]) -> dict[str, Any]:
     action = payload.get("action")
 
+    if action == "check_dependencies":
+        # numpy is imported at worker startup. Exercise the same native imports
+        # as the standalone probe without discarding this Python process.
+        import torch
+        if ENGINE in {"sensevoice", "sensevoice-small", "funasr"}:
+            from funasr import AutoModel
+        else:
+            from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor, pipeline
+            from torchaudio.functional import resample
+            import accelerate
+        if torch.zeros(1).sum().item() != 0:
+            raise RuntimeError("PyTorch CPU self-test failed")
+        return {"verified": True}
+
     if action == "ping":
         return {
             "status": "ok"

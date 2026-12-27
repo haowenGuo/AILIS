@@ -1,10 +1,12 @@
 import { CONFIG } from './config.js';
 import { createDesktopSpeechRecognitionService } from './desktop-speech-recognition.js';
 import {
+    MAX_VISION_ATTACHMENTS,
     getDefaultMessageForAttachments,
     normalizeChatAttachments,
     splitChatAttachments
 } from './chat-attachments.js';
+import { imageFileToAttachment, isImageFile } from './chat-image-input.js';
 import { setMarkdownContent, setPlainTextContent } from './markdown-renderer.js';
 import {
     getAsrLatencyPreset,
@@ -14,6 +16,7 @@ import {
 } from './realtime-voice/asr-latency-presets.js';
 import { applyI18n, setUiLanguage, t } from './i18n.js';
 import { installChatSearch } from './chat-search.js';
+import { installChatCloudModel } from './chat-cloud-model.js';
 import { installChatAppearance } from './chat-appearance.js';
 import { installChatCompanion } from './r12-chat-companion.js';
 import { TaskInteractionView } from './task-interaction-view.js';
@@ -42,13 +45,27 @@ window.addEventListener('DOMContentLoaded', () => {
     const fileBtnEl = document.getElementById('file-btn');
     const filePreviewEl = document.getElementById('file-preview');
     const voiceBtnEl = document.getElementById('voice-btn');
+    const liveButton = document.getElementById('ailis-live-btn');
+    if (liveButton && window.ailisDesktop?.toggleLive) {
+        const renderLive = ({open, sharing}) => {
+            liveButton.setAttribute('aria-pressed', String(open));
+            liveButton.dataset.sharing = String(sharing);
+            liveButton.title = open ? '关闭 AILIS Live' : '开启 AILIS Live';
+        };
+        window.ailisDesktop.onLiveState(renderLive);
+        void window.ailisDesktop.liveState().then(renderLive);
+        liveButton.hidden = false;
+        liveButton.onclick = async () => {
+            liveButton.disabled = true;
+            try { renderLive(await window.ailisDesktop.toggleLive()); }
+            catch { showSystemNotice({level:'error', message:'AILIS Live 启动失败，请重试。'}); }
+            finally { liveButton.disabled = false; }
+        };
+    }
     const visionBtnEl = document.getElementById('vision-btn');
     const visionMenuEl = document.getElementById('vision-menu');
     const visionPreviewEl = document.getElementById('vision-preview');
-    const visionPreviewImgEl = document.getElementById('vision-preview-img');
-    const visionPreviewTitleEl = document.getElementById('vision-preview-title');
-    const visionPreviewMetaEl = document.getElementById('vision-preview-meta');
-    const visionPreviewClearEl = document.getElementById('vision-preview-clear');
+    const permissionEl = document.getElementById('chat-computer-control');
     const closeBtnEl = document.getElementById('close-btn');
     const maximizeBtnEl = document.getElementById('maximize-btn');
     const minimizeBtnEl = document.getElementById('minimize-btn');
@@ -94,15 +111,20 @@ window.addEventListener('DOMContentLoaded', () => {
     let isRecording = false;
     let isTranscribing = false;
     let isCapturingVision = false;
-    let pendingVisionAttachment = null;
+    let pendingVisionAttachments = [];
     let pendingFileAttachments = [];
+    let attachmentImports = 0;
+    let attachmentQueue = Promise.resolve();
+    let computerControlEnabled = window.ailisDesktop?.preferences?.computerControlEnabled;
+    let permissionSaving = false;
     let fileDragDepth = 0;
     let currentMessages = [];
+    let taskHasMessages = false, taskCanCopy = false;
     const messageElements = new Map();
     let followLatest = true;
     let scrollFrame = 0;
     let hasSnapshot = false;
-    const disposeChatSearch = installChatSearch({ list: messageListEl, onNavigate: () => {
+    const disposeChatSearch = installChatSearch({ list: messageListEl, searchRows: () => taskView?.searchRows(), onNavigate: () => {
         followLatest = false;
         window.cancelAnimationFrame(scrollFrame);
         latestBtnEl.hidden = false;
@@ -125,6 +147,11 @@ window.addEventListener('DOMContentLoaded', () => {
     const speechRecognition = createDesktopSpeechRecognitionService();
     applyI18n(document, { skipSelectors: ['#message-list', '#file-preview'] });
     installChatAppearance({ translate: t });
+    const cloudModel = installChatCloudModel({
+        input: inputEl,
+        onChange: updateComposerState,
+        notify: showSystemNotice
+    });
     if (taskApi) {
         document.body.classList.add('task-interaction-enabled');
     }
@@ -143,7 +170,15 @@ window.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // Chromium can grow the textarea without a write/read/write layout flush.
+    const nativeSizing = window.CSS?.supports?.('field-sizing', 'content');
+    if (nativeSizing) {
+        inputEl.style.fieldSizing = 'content';
+        inputEl.style.maxHeight = 'clamp(44px, 25vh, 160px)';
+        inputEl.style.overflowY = 'auto';
+    }
     function resizeInput() {
+        if (nativeSizing) return;
         const maxHeight = Math.max(44, Math.min(160, window.innerHeight * 0.25));
         inputEl.style.height = 'auto';
         const height = inputEl.scrollHeight;
@@ -152,6 +187,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     function getStatusText() {
+        if (cloudModel.pending) return t('正在确认服务器模型权限…');
         if (isCapturingVision) {
             return t('AILIS 正在看截图...');
         }
@@ -171,6 +207,10 @@ window.addEventListener('DOMContentLoaded', () => {
             return t('正在中断当前对话...');
         }
         if (isBusy) {
+            const active = taskView?.snapshot?.runs.find(run => run.id === taskView.snapshot.activeRunId);
+            if (active?.items.some(item => item.kind === 'request_user_input' && item.status === 'pending')) {
+                return t('等待你的回答');
+            }
             return t('AILIS 正在思考或说话...');
         }
         if (getRecognitionMode() === 'continuous') {
@@ -183,7 +223,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     function setIconButtonLabel(button, label) {
-        if (!button) {
+        if (!button || (button.title === label && button.getAttribute('aria-label') === label)) {
             return;
         }
         button.setAttribute('aria-label', label);
@@ -195,21 +235,24 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     function updateComposerState() {
+        cloudModel.setBusy(isBusy || taskSending || isTranscribing || isCapturingVision);
         companion.state.setActivity(isRecording ? 'listening' : (isBusy || isTranscribing || isCapturingVision) ? 'thinking' : 'idle');
-        const hasDraft = Boolean(inputEl.value.trim() || pendingVisionAttachment || pendingFileAttachments.length);
+        const hasDraft = Boolean(inputEl.value.trim() || pendingVisionAttachments.length || pendingFileAttachments.length);
         sendBtnEl.dataset.mode = !taskApi && isBusy ? 'interrupt' : 'send';
         setIconButtonLabel(sendBtnEl, taskApi ? t('发送') : isBusy ? (interruptPending ? t('正在中断') : t('中断对话')) : t('发送'));
         sendBtnEl.disabled = isRecording ||
             isTranscribing ||
             isCapturingVision ||
             interruptPending || Boolean(taskStorageError) ||
-            taskSending || (taskApi ? !hasDraft : (!isBusy && !hasDraft));
+            taskSending || attachmentImports > 0 || permissionSaving || cloudModel.pending || (taskApi ? !hasDraft : (!isBusy && !hasDraft));
         taskStop.hidden = !taskApi || !isBusy;
         taskStop.disabled = interruptPending || Boolean(taskStorageError);
-        statusEl.textContent = getStatusText();
-        statusEl.title = statusEl.textContent;
-        emptyStateEl.hidden = currentMessages.length > 0 || isBusy;
-        composerHintEl.textContent = isBusy ? t('生成中，可随时停止') : t('Enter 发送 · Shift+Enter 换行');
+        const status = getStatusText();
+        if (statusEl.textContent !== status) statusEl.textContent = status;
+        if (statusEl.title !== status) statusEl.title = status;
+        emptyStateEl.hidden = (taskApi ? taskHasMessages : currentMessages.length > 0) || isBusy;
+        const hint = isBusy ? t('生成中，可随时停止') : t('Enter 发送 · Shift+Enter 换行');
+        if (composerHintEl.textContent !== hint) composerHintEl.textContent = hint;
 
         if (voiceBtnEl) {
             voiceBtnEl.hidden = !speechRecognition.supportsRecognition;
@@ -232,26 +275,60 @@ window.addEventListener('DOMContentLoaded', () => {
         }
 
         if (visionBtnEl) {
-            visionBtnEl.disabled = isBusy || isRecording || isTranscribing || isCapturingVision ||
+            visionBtnEl.disabled = isBusy || isRecording || isTranscribing || isCapturingVision || taskSending || attachmentImports > 0 ||
                 typeof window.ailisDesktop?.vision?.capture !== 'function';
         }
 
         if (fileBtnEl) {
-            fileBtnEl.disabled = isBusy || isRecording || isTranscribing || isCapturingVision ||
+            fileBtnEl.disabled = isBusy || isRecording || isTranscribing || isCapturingVision || taskSending || attachmentImports > 0 ||
                 typeof window.ailisDesktop?.files?.choose !== 'function';
         }
 
         if (clearChatBtnEl) {
-            clearChatBtnEl.disabled = isBusy || isRecording || isTranscribing || isCapturingVision;
+            clearChatBtnEl.disabled = isBusy || isRecording || isTranscribing || isCapturingVision || attachmentImports > 0;
             if (taskApi) {
                 clearChatBtnEl.disabled ||= taskSending || Boolean(taskStorageError);
             }
         }
 
         if (copyChatBtnEl) {
-            copyChatBtnEl.disabled = currentMessages.filter((message) => !message.pending).length === 0;
+            copyChatBtnEl.disabled = taskApi ? !taskCanCopy : !currentMessages.some(message => !message.pending);
         }
     }
+
+    function renderPermission() {
+        permissionEl.checked = computerControlEnabled === true;
+        permissionEl.disabled = permissionSaving || typeof computerControlEnabled !== 'boolean' ||
+            typeof window.ailisDesktop?.savePreferences !== 'function';
+        document.getElementById('composer-permission-label').textContent = permissionSaving
+            ? t('保存中…') : typeof computerControlEnabled !== 'boolean'
+                ? t('权限未知') : computerControlEnabled ? t('完全访问') : t('默认权限');
+    }
+
+    renderPermission();
+    if (typeof computerControlEnabled !== 'boolean' && window.ailisDesktop?.getPreferences) {
+        void window.ailisDesktop.getPreferences().then(preferences => {
+            computerControlEnabled = preferences.computerControlEnabled;
+            renderPermission();
+        }).catch(() => showSystemNotice({ level: 'error', message: t('无法读取权限设置') }));
+    }
+    permissionEl.addEventListener('change', async () => {
+        const enabled = permissionEl.checked;
+        permissionSaving = true;
+        renderPermission();
+        updateComposerState();
+        try {
+            const saved = await window.ailisDesktop.savePreferences({ computerControlEnabled: enabled });
+            if (typeof saved?.computerControlEnabled !== 'boolean') throw new Error(t('未收到权限保存确认'));
+            computerControlEnabled = saved.computerControlEnabled;
+        } catch (error) {
+            showSystemNotice({ level: 'error', message: t('权限设置保存失败：{reason}', { reason: error.message }) });
+        } finally {
+            permissionSaving = false;
+            renderPermission();
+            updateComposerState();
+        }
+    });
 
     function showSystemNotice(notice = {}) {
         const message = String(notice.message || '').trim();
@@ -293,6 +370,8 @@ window.addEventListener('DOMContentLoaded', () => {
 
 
     function getVisionTargetLabel(target) {
+        if (target === 'paste') return t('粘贴图片');
+        if (target === 'drop') return t('拖入图片');
         if (target === 'region') {
             return t('矩形截图');
         }
@@ -316,27 +395,37 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     function renderVisionPreview() {
-        if (!visionPreviewEl || !pendingVisionAttachment) {
-            if (visionPreviewEl) {
-                visionPreviewEl.hidden = true;
-            }
-            return;
-        }
-
-        visionPreviewEl.hidden = false;
-        if (visionPreviewImgEl) {
-            visionPreviewImgEl.src = pendingVisionAttachment.thumbnailDataUrl || pendingVisionAttachment.dataUrl;
-        }
-        if (visionPreviewTitleEl) {
-            visionPreviewTitleEl.textContent = pendingVisionAttachment.label || t('已准备截图');
-        }
-        if (visionPreviewMetaEl) {
-            visionPreviewMetaEl.textContent = formatVisionMeta(pendingVisionAttachment);
-        }
+        visionPreviewEl.replaceChildren();
+        visionPreviewEl.hidden = pendingVisionAttachments.length === 0;
+        pendingVisionAttachments.forEach(attachment => {
+            const card = document.createElement('figure');
+            card.className = 'vision-preview-card';
+            card.title = `${attachment.label} · ${formatVisionMeta(attachment)}`;
+            const image = document.createElement('img');
+            image.src = attachment.thumbnailDataUrl || attachment.dataUrl;
+            image.alt = attachment.label;
+            image.draggable = false;
+            const caption = document.createElement('figcaption');
+            caption.textContent = attachment.label;
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.textContent = '×';
+            remove.title = remove.ariaLabel = `${t('移除')} ${attachment.label}`;
+            remove.addEventListener('click', () => {
+                pendingVisionAttachments = pendingVisionAttachments.filter(item => item !== attachment);
+                renderVisionPreview(); updateComposerState();
+            });
+            card.append(image, caption, remove);
+            visionPreviewEl.append(card);
+        });
     }
 
-    function clearVisionAttachment() {
-        pendingVisionAttachment = null;
+    function addVisionAttachment(attachment) {
+        if (pendingVisionAttachments.some(item => item.dataUrl === attachment.dataUrl)) return;
+        if (pendingVisionAttachments.length >= MAX_VISION_ATTACHMENTS) {
+            throw new Error(t('每条消息最多添加 {count} 张图片', { count: MAX_VISION_ATTACHMENTS }));
+        }
+        pendingVisionAttachments.push(attachment);
         renderVisionPreview();
         updateComposerState();
     }
@@ -467,10 +556,36 @@ window.addEventListener('DOMContentLoaded', () => {
         return file.path || '';
     }
 
-    async function addDroppedFiles(fileList) {
+    function addInputFiles(fileList, source) {
         const files = Array.from(fileList || []);
-        const paths = files.map(getPathForDraggedFile).filter(Boolean);
-        await addLocalFilePaths(paths, { source: 'drop' });
+        if (!files.length) return;
+        if (taskSending) {
+            showSystemNotice({ message: t('消息正在发送，请稍后添加图片') });
+            return;
+        }
+        attachmentImports++;
+        updateComposerState();
+        // Serialize imports so consecutive paste/drop events preserve selection order
+        // and cannot race the per-message image limit or send a half-loaded draft.
+        attachmentQueue = attachmentQueue.then(async () => {
+            const paths = [];
+            const errors = [];
+            for (const file of files) {
+                try {
+                    if (isImageFile(file)) addVisionAttachment(await imageFileToAttachment(file, source));
+                    else {
+                        const path = getPathForDraggedFile(file);
+                        if (!path) throw new Error(t('无法读取文件路径，请使用添加文件按钮'));
+                        paths.push(path);
+                    }
+                } catch (error) { errors.push(`${file.name || t('图片')}：${error.message}`); }
+            }
+            if (paths.length) await addLocalFilePaths(paths, { source });
+            if (errors.length) showSystemNotice({ level: 'error', message: errors.join('；') });
+        }).catch(error => showSystemNotice({ level: 'error', message: error.message })).finally(() => {
+            attachmentImports--;
+            updateComposerState();
+        });
     }
 
     function closeVisionMenu() {
@@ -529,8 +644,7 @@ window.addEventListener('DOMContentLoaded', () => {
                 throw new Error(t('截图数据为空'));
             }
 
-            pendingVisionAttachment = attachment;
-            renderVisionPreview();
+            addVisionAttachment(attachment);
             if (transientStatus) {
                 setTransientStatus(t('截图已经准备好了，可以直接问我'));
             }
@@ -708,7 +822,12 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     async function copyConversation() {
-        const text = currentMessages
+        // Assemble a full transcript only on explicit copy, never per keystroke/chunk.
+        const messages = taskView ? taskView.snapshot.runs.flatMap(run => run.items
+            .filter(item => item.kind === 'user' || item.kind === 'assistant')
+            .map(item => ({ id: item.id, role: item.kind, content: item.text,
+                pending: item.status !== 'final' && item.kind !== 'user' }))) : currentMessages;
+        const text = messages
             .map(formatMessageForCopy)
             .filter(Boolean)
             .join('\n\n---\n\n')
@@ -738,7 +857,7 @@ window.addEventListener('DOMContentLoaded', () => {
         if (!window.confirm(t('清空当前对话窗口？长期记忆不会被删除。'))) {
             return;
         }
-        pendingVisionAttachment = null;
+        pendingVisionAttachments = [];
         pendingFileAttachments = [];
         renderVisionPreview();
         renderFilePreview();
@@ -746,7 +865,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     async function sendCurrentMessage() {
-        if (taskSending) return;
+        if (taskSending || attachmentImports > 0 || permissionSaving || cloudModel.pending) return;
         if (isBusy && !taskApi) {
             if (interruptPending) {
                 return;
@@ -762,7 +881,7 @@ window.addEventListener('DOMContentLoaded', () => {
         }
         const content = inputEl.value.trim();
         if (
-            (!content && !pendingVisionAttachment && !pendingFileAttachments.length) ||
+            (!content && !pendingVisionAttachments.length && !pendingFileAttachments.length) ||
             isRecording ||
             isTranscribing ||
             isCapturingVision
@@ -771,7 +890,7 @@ window.addEventListener('DOMContentLoaded', () => {
         }
 
         const attachments = normalizeChatAttachments([
-            ...(pendingVisionAttachment ? [pendingVisionAttachment] : []),
+            ...pendingVisionAttachments,
             ...pendingFileAttachments
         ]);
         if (taskView) {
@@ -803,7 +922,7 @@ window.addEventListener('DOMContentLoaded', () => {
         inputEl.value = '';
         resizeInput();
         scrollToBottom({ force: true });
-        pendingVisionAttachment = null;
+        pendingVisionAttachments = [];
         pendingFileAttachments = [];
         renderVisionPreview();
         renderFilePreview();
@@ -1197,7 +1316,6 @@ window.addEventListener('DOMContentLoaded', () => {
         void chooseLocalFiles();
     });
     visionBtnEl?.addEventListener('click', toggleVisionMenu);
-    visionPreviewClearEl?.addEventListener('click', clearVisionAttachment);
     visionMenuEl?.addEventListener('click', (event) => {
         const button = event.target?.closest?.('[data-vision-target]');
         if (!button) {
@@ -1297,7 +1415,23 @@ window.addEventListener('DOMContentLoaded', () => {
         if (chatShellEl) {
             chatShellEl.dataset.draggingFiles = 'false';
         }
-        void addDroppedFiles(event.dataTransfer?.files);
+        addInputFiles(event.dataTransfer?.files, 'drop');
+    });
+
+    inputEl.addEventListener('paste', event => {
+        const files = Array.from(event.clipboardData?.files || []).filter(isImageFile);
+        if (!files.length) return; // Plain-text paste and normal editor behavior stay native.
+        event.preventDefault();
+        const text = event.clipboardData.getData('text/plain');
+        if (text) {
+            inputEl.setRangeText(text, inputEl.selectionStart, inputEl.selectionEnd, 'end');
+            inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        addInputFiles(files, 'paste');
+    });
+    window.addEventListener('dragend', () => {
+        fileDragDepth = 0;
+        chatShellEl.dataset.draggingFiles = 'false';
     });
 
     function reportMissingWindowControlApi() {
@@ -1394,14 +1528,25 @@ window.addEventListener('DOMContentLoaded', () => {
     });
 
     window.ailisDesktop?.onPreferencesUpdated?.(async ({ preferences = {} } = {}) => {
-        const previousMode = getRecognitionMode();
-        voiceGeneration++;
+        if (typeof preferences.computerControlEnabled === 'boolean') {
+            computerControlEnabled = preferences.computerControlEnabled;
+            renderPermission();
+        }
         if ('uiLanguage' in preferences) {
             setUiLanguage(preferences.uiLanguage || 'zh-CN');
             applyI18n(document, { skipSelectors: ['#message-list', '#file-preview'] });
         }
-        currentRecognitionMode = preferences.recognitionMode || 'auto-vad';
-        currentPreferredMicDeviceId = preferences.preferredMicDeviceId || '';
+        cloudModel.sync(preferences);
+        const nextMode = preferences.recognitionMode ?? currentRecognitionMode;
+        const nextMic = preferences.preferredMicDeviceId ?? currentPreferredMicDeviceId;
+        if (nextMode === currentRecognitionMode && nextMic === currentPreferredMicDeviceId) {
+            updateComposerState();
+            return;
+        }
+        const previousMode = getRecognitionMode();
+        voiceGeneration++;
+        currentRecognitionMode = nextMode || 'auto-vad';
+        currentPreferredMicDeviceId = nextMic;
         if (previousMode === 'continuous' && recorderController) {
             await stopVoiceInput({ cancel: true });
         }
@@ -1434,16 +1579,23 @@ window.addEventListener('DOMContentLoaded', () => {
         api: taskApi, list: messageListEl, dock: document.getElementById('composer-dock'),
         notice: message => showSystemNotice({ level: 'error', message }),
         restoreDraft: text => { inputEl.value = inputEl.value ? `${inputEl.value}\n${text}` : text; resizeInput(); updateComposerState(); inputEl.focus(); },
-        onState: snapshot => {
+        onState: (snapshot, textOnly) => {
+            // Verified text deltas don't change controls, voice state or final
+            // answers. Keep the normal scroll policy for readers in history.
+            if (textOnly && hasSnapshot) {
+                scrollToBottom({ force: false });
+                return;
+            }
             companion.state.setSession(snapshot.sessionId || taskView?.sessionId || '');
             taskStorageError = snapshot.storageError || '';
             isBusy = Boolean(snapshot.activeRunId);
-            interruptPending = snapshot.runs.find(run => run.id === snapshot.activeRunId)?.status === 'stopping';
-            currentMessages = snapshot.runs.flatMap(run => run.items.filter(item => item.kind === 'user' || item.kind === 'assistant').map(item => ({
-                id: item.id, role: item.kind === 'user' ? 'user' : 'assistant', content: item.text, pending: item.status !== 'final' && item.kind !== 'user'
-            })));
+            interruptPending = isBusy && snapshot.runs.findLast(run => run.id === snapshot.activeRunId)?.status === 'stopping';
+            taskCanCopy = snapshot.runs.some(run => run.items.some(item => item.kind === 'user' ||
+                (item.kind === 'assistant' && item.status === 'final')));
+            taskHasMessages = taskCanCopy || snapshot.runs.some(run => run.items.some(item => item.kind === 'assistant'));
             updateComposerState();
-            const final = snapshot.runs.flatMap(run => run.items).findLast(item => item.kind === 'assistant' && item.status === 'final');
+            const isFinal = item => item.kind === 'assistant' && item.status === 'final';
+            const final = snapshot.runs.findLast(run => run.items.some(isFinal))?.items.findLast(isFinal);
             const cueId = `${companion.state.sessionId}:${final?.id || ''}`;
             if (!window.ailisDesktop?.tts?.prepareSpokenReply && !isBusy && cueId !== lastCompanionCue) {
                 lastCompanionCue = cueId; companion.state.cue(final?.surface);

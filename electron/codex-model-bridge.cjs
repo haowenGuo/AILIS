@@ -1439,25 +1439,86 @@ function connectCodexProxy(proxyUrl, targetHost, targetPort, timeoutMs, {
     });
 }
 
+// Opt-in, process-local handle. JSON settings cannot enable pooling. No global
+// agent, credentials, response bytes or conversation state are shared.
+const livePools = new WeakMap();
+function createLiveConnection() {
+    const pool = { idle:null, preparing:null, spare:null };
+    const handle = Object.freeze({
+        // Start just the proxy/TLS handshake while the user speaks or types.
+        // No HTTP request to the model, no auth snapshot and no draft data.
+        async warm() {
+            if (!livePools.has(handle) || pool.preparing || pool.spare ||
+                (pool.idle && !pool.idle.socket.destroyed)) return;
+            const proxy = resolveCodexProxyUrl({});
+            if (!proxy) return;
+            const controller = new AbortController();
+            pool.preparing = controller;
+            try {
+                const url = new URL(CODEX_CHATGPT_BACKEND_URL);
+                const socket = await connectCodexProxy(proxy,url.hostname,443,4500,{signal:controller.signal});
+                if (controller.signal.aborted || pool.idle && !pool.idle.socket.destroyed) {
+                    socket.destroy();
+                    return;
+                }
+                const expiry = setTimeout(() => socket.destroy(),12000);
+                expiry.unref();
+                const spare = pool.spare = {proxy,socket,expiry};
+                socket.once('close',() => {
+                    clearTimeout(expiry);
+                    if (pool.spare === spare) pool.spare = null;
+                });
+            } catch { /* Opportunistic only. The normal request owns error reporting. */ }
+            finally { pool.preparing = null; }
+        },
+        close() {
+            pool.preparing?.abort();
+            pool.spare?.socket.destroy();
+            pool.idle?.agent.destroy();
+            livePools.delete(handle);
+        }
+    });
+    livePools.set(handle, pool);
+    return handle;
+}
+
 async function createCodexResponsesAgent(settings = {}, timeoutMs = 120000, options = {}) {
     const proxyUrl = resolveCodexProxyUrl(settings);
+    const pool = livePools.get(settings.liveConnection);
+    if (pool?.idle) {
+        const old = pool.idle;
+        pool.idle = null;
+        if (old.proxy === proxyUrl && !old.socket.destroyed && old.socket.writable &&
+            Object.values(old.agent.freeSockets).flat().includes(old.socket)) return {...old,prewarmed:false};
+        old.agent.destroy();
+    }
     if (!proxyUrl) {
         return {
-            agent: new https.Agent({ keepAlive: false }),
+            agent: new https.Agent({ keepAlive: Boolean(pool), ...(pool ? { maxSockets: 1, timeout: 15000 } : {}) }),
             proxy: ''
         };
     }
     const endpoint = new URL(CODEX_CHATGPT_BACKEND_URL);
-    const socket = await connectCodexProxy(proxyUrl, endpoint.hostname, 443, timeoutMs, options);
+    const spare = pool?.spare;
+    if (spare) {
+        clearTimeout(spare.expiry);
+        pool.spare = null;
+    }
+    const prewarmed = Boolean(spare && spare.proxy === proxyUrl &&
+        !spare.socket.destroyed && spare.socket.writable && spare.socket.readable);
+    if (!prewarmed) spare?.socket.destroy();
+    const socket = prewarmed ? spare.socket :
+        await connectCodexProxy(proxyUrl, endpoint.hostname, 443, timeoutMs, options);
     if (options.signal?.aborted) {
         socket.destroy();
         throw Object.assign(new Error('Codex connection was aborted.'), { code: 'ABORT_ERR' });
     }
-    const agent = new https.Agent({ keepAlive: false });
+    const agent = new https.Agent({ keepAlive: Boolean(pool), ...(pool ? { maxSockets: 1, timeout: 15000 } : {}) });
     agent.createConnection = () => socket;
     return {
         agent,
         socket,
+        prewarmed,
         proxy: proxyUrl
     };
 }
@@ -1586,18 +1647,28 @@ function runCodexResponsesInference(settings = {}, auth = {}, requestBody = {}, 
                 signal.removeEventListener('abort', onAbort);
             }
             connectionController.abort();
-            clientResponse?.destroy?.();
-            clientRequest?.destroy?.();
-            requestSocket?.destroy?.();
-            destroyAgent(agentInfo);
+            const pool = livePools.get(settings.liveConnection);
+            if (pool && result.ok && clientResponse?.complete && requestSocket?.writable &&
+                !requestSocket.destroyed && agentInfo?.agent && createAgent === createCodexResponsesAgent) {
+                pool.idle?.agent.destroy();
+                pool.idle = { ...agentInfo, socket: requestSocket };
+            } else {
+                clientResponse?.destroy?.();
+                clientRequest?.destroy?.();
+                requestSocket?.destroy?.();
+                destroyAgent(agentInfo);
+            }
             resolve({
                 ...result,
+                ...(pool ? { liveTiming: { reused: clientRequest?.reusedSocket === true,
+                    prewarmed:agentInfo?.prewarmed === true, sentMs, firstTextMs } } : {}),
                 proxyUsed: proxyUsed || Boolean(agentInfo?.proxy),
                 transportPhase: phase,
                 transportRequestId: protocolAuditId,
                 requestSent
             });
         };
+        let sentMs = null, firstTextMs = null;
         const onAbort = () => {
             finish({
                 ok: false,
@@ -1735,11 +1806,26 @@ function runCodexResponsesInference(settings = {}, auth = {}, requestBody = {}, 
                 }
                 let raw = '';
                 response.setEncoding('utf8');
+                let scanned = 0;
                 response.on('data', (chunk) => {
                     if (settled) return;
                     if (!receivedBytes) logTransport('response_first_byte');
                     receivedBytes += Buffer.byteLength(chunk);
                     raw += chunk;
+                    if (firstTextMs === null && livePools.has(settings.liveConnection)) {
+                        let end;
+                        while ((end = raw.indexOf('\n', scanned)) >= 0) {
+                            const line = raw.slice(scanned, end);
+                            scanned = end + 1;
+                            if (!line.startsWith('data:')) continue;
+                            let event;
+                            try { event = JSON.parse(line.slice(5)); } catch { continue; }
+                            if (event.type === 'response.output_text.delta' && event.delta?.trim()) {
+                                firstTextMs = Date.now() - startedAt;
+                                break;
+                            }
+                        }
+                    }
                     if (Buffer.byteLength(raw) > CODEX_RESPONSES_MAX_BYTES) {
                         clientRequest.destroy(new Error('Codex Responses stream exceeded the bridge size limit.'));
                     }
@@ -1834,6 +1920,7 @@ function runCodexResponsesInference(settings = {}, auth = {}, requestBody = {}, 
                 }
             });
             clientRequest.once('finish', () => {
+                sentMs = Date.now() - startedAt;
                 if (!settled) { requestSent = true; logTransport('request_sent'); }
             });
             clientRequest.setTimeout(streamIdleTimeoutMs, () => {
@@ -2552,6 +2639,11 @@ async function callCodexModelBridgeOnce(settings = {}, payload = {}, messages = 
             transport: 'responses_sse',
             responseId: processResult.responseId,
             responseItems: outputItems,
+            ...(processResult.liveTiming ? {
+                liveTiming: processResult.liveTiming,
+                servedModel: processResult.events?.find(e => e.type === 'response.completed')?.response?.model || '',
+                servedEffort: processResult.events?.find(e => e.type === 'response.completed')?.response?.reasoning?.effort || ''
+            } : {}),
             codexToolsUsed: false,
             ailisToolsNative: true,
             parallelToolCalls: requestBody.parallel_tool_calls === true,
@@ -2792,6 +2884,7 @@ module.exports = {
     buildCodexBridgeTurnInput,
     buildCodexClientMetadata,
     buildCodexResponsesRequest,
+    chatMessagesToResponsesInput,
     buildProcessTreeTerminationPlan,
     callCodexModelBridge,
     compactCodexModelBridge,
@@ -2802,6 +2895,7 @@ module.exports = {
     codexResponsesOutputText,
     collectCodexBridgeImageInputs,
     clearCodexTurnState,
+    createLiveConnection,
     materializeCodexResponsesImages,
     normalizeBridgeToolCalls,
     normalizeCodexUsage,

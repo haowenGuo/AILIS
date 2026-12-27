@@ -1,4 +1,5 @@
 import {plantedFoot,footwearMaterial} from './r12-planted-foot.js';
+import {r12FlushMeshes} from './r12-mesh-cache.js';
 
 // Render-space tailoring for the R12 calf/ruffle, stocking and pump.
 // All lengths are native design pixels. The two stacks of the right
@@ -247,9 +248,13 @@ export function attachFooting(avatar,art,wardrobe){
         const part=parts.get(i),layer=wardrobe?.layers.get(i);
         if((enabled || art) && (layer || part?.kind==='Shoe' || part?.kind==='Ruffle') && m===core && this.gl===gl &&
             !this.isGeneratingMask() && !this.getClippingContextBufferForDraw()){
+            this[r12FlushMeshes]?.();
             const alpha=this.getModelColorWithOpacity(m.getDrawableOpacity(i)).a;
             if(layer){
-                if(layer.overlay)draw.call(this,m,i);
+                if(layer.overlay){
+                    draw.call(this,m,i);
+                    this[r12FlushMeshes]?.();
+                }
                 if(!layer.mesh)return;
                 material??=footwearMaterial(gl,art,wardrobe.images);
                 if(layer.underlay)for(const mesh of layer.underlay)material.draw(this,mesh.pose(m),alpha);

@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { readRows } from '../electron/ailis-transcript-codec.cjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
@@ -107,10 +108,7 @@ function markdown(report) {
 async function analyzeTranscript(spec) {
     const { label, filePath } = parseTranscriptSpec(spec);
     const resolvedPath = path.resolve(filePath);
-    const records = (await fs.readFile(resolvedPath, 'utf8'))
-        .split(/\r?\n/)
-        .filter(Boolean)
-        .map(JSON.parse);
+    const records = await readRows(resolvedPath, Infinity, { strict: true });
     const snapshots = new Map(
         records
             .filter((record) => record.type === 'agent.context_snapshot')

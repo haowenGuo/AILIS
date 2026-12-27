@@ -44,6 +44,11 @@ contextBridge.exposeInMainWorld('ailisDesktop', {
     chooseAILISStateDir: () => ipcRenderer.invoke('ailis:choose-ailis-state-dir'),
     toggleChatWindow: () => ipcRenderer.invoke('ailis:toggle-chat-window'),
     showChatWindow: () => ipcRenderer.invoke('ailis:show-chat-window'),
+    ...(currentPageName === 'chat.html' ? {
+        toggleLive: () => ipcRenderer.invoke('ailis-live:toggle'),
+        liveState: () => ipcRenderer.invoke('ailis-live:state'),
+        onLiveState: listener => ipcRenderer.on('ailis-live:state', (_, state) => listener(state))
+    } : {}),
     hideChatWindow: () => ipcRenderer.invoke('ailis:hide-chat-window'),
     showControlPanel: () => ipcRenderer.invoke('ailis:show-control-panel'),
     showAgentLab: () => ipcRenderer.invoke('ailis:show-agent-lab'),
@@ -57,6 +62,14 @@ contextBridge.exposeInMainWorld('ailisDesktop', {
     setRecognitionMode: (mode) => ipcRenderer.invoke('ailis:set-recognition-mode', mode),
     setPreferredMicDevice: (deviceId) => ipcRenderer.invoke('ailis:set-preferred-mic-device', deviceId),
     llm: {
+        listCloudModels: () => ipcRenderer.invoke('ailis:cloud-models'),
+        chatGPTPlan: action => ipcRenderer.invoke('ailis:chatgpt-plan', action),
+        onChatGPTChanged: fn => {
+            const update = () => fn();
+            ipcRenderer.on('ailis:chatgpt-updated', update);
+            return () => ipcRenderer.removeListener('ailis:chatgpt-updated', update);
+        },
+        openAstraBrowser: () => ipcRenderer.invoke('ailis:open-astra-browser'),
         chat: (payload) => ipcRenderer.invoke('ailis:llm-chat', payload || {}),
         healthCheck: (payload) => ipcRenderer.invoke('ailis:llm-health-check', payload || {}),
         visionHealthCheck: (payload) => ipcRenderer.invoke('ailis:vision-llm-health-check', payload || {}),

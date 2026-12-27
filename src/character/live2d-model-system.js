@@ -10,6 +10,7 @@ import {usesReach, switchArt} from './r12-reach.js';
 import { isBoard, boardExit, releaseBoard, extensionIds } from './r12-touch-boards.js';
 import { attachWristSeams } from './r12-wrist-seam.js';
 import { attachJointMaterial } from './r12-joint-material.js';
+import { createR12MeshCache, r12StageVao, r12FlushMeshes } from './r12-mesh-cache.js';
 import { attachWaveHeart } from './r12-wave-heart/hand-material.js';
 import { composePerformance } from './r12-performance-composer.js';
 import { cheekExit } from './r12-cheek-arcs.js';
@@ -18,6 +19,7 @@ import { fitFootwork } from './r12-footwork.js';
 import { publishCompanionMouth } from '../companion-performance.js';
 import { createMouthTrack } from './speech-mouth-track.js';
 import { readLive2DResource } from './live2d-resource.js';
+import { loadMotionCache } from './r12-motion-cache.js';
 export const LIVE2D_RUNTIME_HASHES = Object.freeze({
     core: '25ae938cb4fe282ce189b357bcc97e603d1e1f7ec78bf04150d401c23cdc792f',
     vendor: '5614646efe5fab218317c0adc8ea2c6fe979212ed08de693e46bccbb8bb0c845'
@@ -181,7 +183,7 @@ function weightedFace(parameters, weight) {
 const smooth = (x) => { const t = clamp(x); return t * t * (3 - 2 * t); };
 const bodyChannels = new Set(['ParamAilisAngleX', 'ParamAilisAngleY', 'ParamAilisAngleZ', 'ParamLean', 'ParamWeight']);
 export class MaidPerformance {
-    static async create(modelUrl, motions, parameters, bounds) {
+    static async create(modelUrl, motions, parameters, bounds, cache = null) {
         const clips = new Map();
         const ids = new Set(['AilisAngleX', 'AilisAngleY', 'AilisAngleZ', 'EyeLOpen', 'EyeROpen', 'EyeBallX', 'EyeBallY',
             'BrowLY', 'BrowRY', 'MouthForm', 'MouthOpenY', 'Breath', 'Lean', 'Weight', 'ShoulderL', 'ShoulderR', 'ElbowL',
@@ -199,24 +201,28 @@ export class MaidPerformance {
             const longIdle=livingIdle && name==='Idle';
             if (file !== (longIdle ? 'LivingIdle.motion3.json' : name + '.motion3.json'))
                 throw Error('Missing interaction clip: ' + name);
-            const { Meta, Curves } = await readLive2DResource(new URL(file, modelUrl), 'Interaction clip', r => r.json());
+            const { Meta, Curves } = cache ? cache.get(file) :
+                await readLive2DResource(new URL(file, modelUrl), 'Interaction clip', r => r.json());
             const length = Meta.Duration * 60;
             const expected=longIdle?idleIds:bodyTracks.includes(name)?new Set([...ids,...bodyIds]):ids;
             if (Meta.Fps !== 60 || !Number.isInteger(length) || length < 1 ||
                 (longIdle ? length!==3000 || Meta.Loop!==true : length>720) ||
                 Curves.length !== expected.size || new Set(Curves.map(c => c.Id)).size !== expected.size)
                 throw Error('Invalid interaction tracks: ' + name);
-            const curves = Curves.map(({ Id, Segments }) => {
-                if (!expected.has(Id) || !parameters.has(Id) || Segments.length !== length * 3 + 2 || Segments[0] !== 0)
+            const curves = Curves.map(({ Id, Segments, packed }) => {
+                if (!expected.has(Id) || !parameters.has(Id) ||
+                    (cache ? packed?.length !== length+1 : Segments.length !== length * 3 + 2 || Segments[0] !== 0))
                     throw Error('Invalid interaction channel: ' + name);
-                const samples = new Float32Array(length + 1);
+                const samples = cache ? packed : new Float32Array(length + 1);
                 const idx=parameters.get(Id);
-                for (let i = 0; i <= length; i++) {
+                if (!cache) for (let i = 0; i <= length; i++) {
                     if ((i && Segments[3 * i - 1] !== 0) || !Number.isFinite(Segments[3 * i]) ||
                         Math.abs(Segments[3 * i] - i / 60) > 1e-6 || !Number.isFinite(Segments[3 * i + 1]) || Math.abs(Segments[3 * i + 1]) > 180)
                         throw Error('Invalid interaction key: ' + name);
                     samples[i] = Segments[3 * i + 1];
-                    if(longIdle && (samples[i]<bounds.minimumValues[idx]-.00001 || samples[i]>bounds.maximumValues[idx]+.00001))
+                }
+                if (longIdle) for (let i = 0; i <= length; i++) {
+                    if(samples[i]<bounds.minimumValues[idx]-.00001 || samples[i]>bounds.maximumValues[idx]+.00001)
                         throw Error('Living idle sample exceeds model limits: '+Id);
                 }
                 if(longIdle && Math.abs(samples[0]-samples[length])>1e-6)throw Error('Open idle loop: '+Id);
@@ -478,9 +484,28 @@ function useDedicatedCanvas(app, model) {
     const gl = app.renderer.gl;
     if (!gl?.createVertexArray || !renderer?.drawModel || !renderer.doDrawModel) return;
     const original = renderer.drawModel;
-    let vao;
-    const lost = () => { vao = null; };
+    const drawMesh = renderer.drawMeshWebGL;
+    let vao, meshes;
+    const flush = () => meshes?.flush(vao);
+    renderer[r12FlushMeshes] = flush;
+    const preDraw = renderer.preDraw;
+    if (preDraw) renderer.preDraw = function(...args) {
+        flush();
+        return preDraw.apply(this, args);
+    };
+    const lost = () => { vao = null; meshes = undefined; };
     app.canvas.addEventListener('webglcontextlost', lost);
+    renderer.drawMeshWebGL = function(core, id) {
+        // Effects, masks, shared stages and nonstandard blending use the SDK.
+        if (this[r12StageVao] && this.gl === gl && core === model.internalModel.coreModel &&
+            !this.isGeneratingMask() && !this.getClippingContextBufferForDraw() &&
+            !core.getDrawableBlendMode(id) && this.isPremultipliedAlpha()) {
+            if (meshes === undefined) meshes = createR12MeshCache(gl);
+            if (meshes?.draw(this, core, id)) return;
+        }
+        flush();
+        return drawMesh.call(this, core, id);
+    };
     renderer.drawModel = function () {
         if (this.gl !== gl || !app.renderer.renderTarget?.renderTarget?.isRoot ||
             app.stage.children.length !== 1 || app.stage.children[0] !== model ||
@@ -491,8 +516,11 @@ function useDedicatedCanvas(app, model) {
         if (!vao) return original.call(this);
         gl.bindVertexArray(vao);
         try {
+            this[r12StageVao] = vao;
             this.doDrawModel();
         } finally {
+            flush();
+            this[r12StageVao] = null;
             gl.bindVertexArray(null);
             gl.bindBuffer(gl.ARRAY_BUFFER, null);
             gl.activeTexture(gl.TEXTURE0);
@@ -500,6 +528,10 @@ function useDedicatedCanvas(app, model) {
     };
     return () => {
         renderer.drawModel = original;
+        renderer.drawMeshWebGL = drawMesh;
+        if (preDraw) renderer.preDraw = preDraw;
+        delete renderer[r12FlushMeshes];
+        meshes?.dispose();
         app.canvas.removeEventListener('webglcontextlost', lost);
         if (vao) gl.deleteVertexArray(vao);
     };
@@ -528,6 +560,9 @@ export class Live2DModelSystem {
         this.vendor = await getVendor(this.character.live2dRuntime || {});
         this.app = new this.vendor.Application();
         await this.app.init({
+            // DesktopR12's two hosts start their ticker after mounting and
+            // checking visibility. Do not render the unrigged model mid-load.
+            autoStart: !this.dedicatedCanvas,
             width: Math.max(1, this.container.clientWidth), height: Math.max(1, this.container.clientHeight),
             backgroundAlpha: 0, antialias: true, autoDensity: true,
             resolution: Math.min(2, window.devicePixelRatio || 1), preference: 'webgl', preserveDrawingBuffer: true
@@ -577,7 +612,8 @@ export class Live2DModelSystem {
         this.parameterIds = Array.from(this.core._model.parameters.ids);
         this.parameters = new Map(this.parameterIds.map((id, i) => [id, i]));
         if (managedMotions) {
-            this.performanceRig = await MaidPerformance.create(this.character.modelUrl, this.definition.FileReferences.Motions, this.parameters,this.core._model.parameters);
+            const cache = await loadMotionCache(this.character.motionCacheUrl);
+            this.performanceRig = await MaidPerformance.create(this.character.modelUrl, this.definition.FileReferences.Motions, this.parameters,this.core._model.parameters,cache);
             if (this.disposed)
                 return;
             this.performanceRig.joined = ['L','R'].every(s => this.parameters.has('ParamTouchInk'+s) &&
@@ -662,7 +698,8 @@ export class Live2DModelSystem {
         if (!this.model || !this.intrinsic)
             return;
         const width = Math.max(1, this.container.clientWidth), height = Math.max(1, this.container.clientHeight);
-        this.app.renderer.resize(width, height);
+        if (this.app.screen.width !== width || this.app.screen.height !== height)
+            this.app.renderer.resize(width, height);
         const scale = Math.min(width / this.intrinsic.width, height / this.intrinsic.height) * 0.94;
         this.model.anchor.set(0.5, 0.5);
         this.model.scale.set(scale);

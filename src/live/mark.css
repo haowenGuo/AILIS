@@ -1,0 +1,19 @@
+.live-symbol {
+    display: block;
+    height: 24px; width: 24px;
+    mask: url(./ailis-live.svg) center/contain no-repeat;
+    background: currentColor;
+}
+#ailis-live-btn { position: relative; color: var(--text-main); }
+#ailis-live-btn[hidden] { display: none; }
+#ailis-live-btn[aria-pressed="true"] { color: #fff; }
+#ailis-live-btn[aria-pressed="true"]::before {
+    content: ""; position: absolute; width: 31px; height: 31px;
+    background: linear-gradient(140deg,#126e74,#147663);
+    border-radius: 50%; box-shadow: 0 2px 6px #096e632b;
+}
+#ailis-live-btn .live-symbol { position: relative; }
+#ailis-live-btn[data-sharing="true"]::after {
+    content: ""; position: absolute; width: 7px; height: 7px; top: 5px; right: 0;
+    border: 2px solid var(--surface); background: #ef654e; border-radius: 50%;
+}

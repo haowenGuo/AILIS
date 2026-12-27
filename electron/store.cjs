@@ -25,6 +25,7 @@ const DEFAULT_AGENT_RUNTIME_GATEWAY_URL = 'ws://127.0.0.1:19011';
 const DEFAULT_OPENCLAW_GATEWAY_URL = DEFAULT_AGENT_RUNTIME_GATEWAY_URL;
 const DEFAULT_AILIS_STATE_DIR = '';
 const OPENAI_COMPATIBLE_PROVIDER = 'openai-compatible';
+const { normalizeCloudModel } = require('./cloud-models.cjs');
 const AILIS_CLOUD_PROVIDER = 'ailis-cloud';
 const CODEX_MODEL_BRIDGE_PROVIDER = 'codex-model-bridge';
 const OPENAI_COMPATIBLE_PRESET_PROVIDER_IDS = ['doubao', 'deepseek', 'qwen', 'kimi', 'zhipu', 'openrouter'];
@@ -355,7 +356,7 @@ function normalizeLlmConnectionProfiles(value = {}, active = {}) {
             ? {
                   provider: AILIS_CLOUD_PROVIDER,
                   baseUrl: DEFAULT_LLM_BASE_URL,
-                  model: DEFAULT_LLM_MODEL
+                  model: normalizeCloudModel(entry.model)
               }
             : {
                   provider: entry.provider,
@@ -369,7 +370,7 @@ function normalizeLlmConnectionProfiles(value = {}, active = {}) {
             ? {
                   provider: AILIS_CLOUD_PROVIDER,
                   baseUrl: DEFAULT_LLM_BASE_URL,
-                  model: DEFAULT_LLM_MODEL
+                  model: normalizeCloudModel(active.llmModel)
               }
             : {
                   provider: active.llmProvider,
@@ -1245,7 +1246,7 @@ function normalizeState(inputState) {
     );
     if (normalizedState.preferences.llmProvider === AILIS_CLOUD_PROVIDER) {
         normalizedState.preferences.llmBaseUrl = DEFAULT_LLM_BASE_URL;
-        normalizedState.preferences.llmModel = DEFAULT_LLM_MODEL;
+        normalizedState.preferences.llmModel = normalizeCloudModel(normalizedState.preferences.llmModel);
     }
     normalizedState.preferences.ollamaLocalModelPath = String(
         normalizedState.preferences.ollamaLocalModelPath || ''
@@ -1737,6 +1738,7 @@ module.exports = {
     normalizeLlmApiKeyProfiles,
     normalizeLlmBaseUrl,
     normalizeLlmModel,
+    normalizeCloudModel,
     getLlmConnectionMode,
     normalizeLlmConnectionProfiles,
     normalizeLlmProvider,

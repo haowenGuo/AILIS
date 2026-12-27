@@ -36,7 +36,7 @@ const {
 } = require('./openclaw-runtime.cjs');
 const { AILISGateway } = require('./ailis-gateway.cjs');
 const { AILISChatHistoryStore } = require('./ailis-chat-history-store.cjs');
-const { AILISTaskInteraction } = require('./ailis-task-interaction.cjs');
+const { AILISTaskInteraction, dispatchTaskEvent } = require('./ailis-task-interaction.cjs');
 const { createAILISDesktopPlatformAdapter } = require('./ailis-desktop-platform-adapter.cjs');
 const {
     getOpenClawToolSurface: getAgentToolSurface,
@@ -45,6 +45,8 @@ const {
 } = require('./openclaw-tool-surface.cjs');
 const {
     callDesktopLlmProvider,
+    listAilisCloudModels,
+    openPairedAstraBrowser,
     checkDesktopLlmProvider,
     getDefaultProviderBaseUrl,
     getDefaultProviderModel,
@@ -193,6 +195,7 @@ const {
     normalizeLlmApiKeyProfiles,
     normalizeLlmBaseUrl,
     normalizeLlmModel,
+    normalizeCloudModel,
     normalizeLlmProvider,
     normalizeLlmRequestTimeoutMs,
     normalizeLlmTemperature,
@@ -363,6 +366,7 @@ app.setAppUserModelId('com.ailis.desktop');
 
 let petWindow = null;
 let quickControls = null;
+let liveChip = null;
 let chatWindow = null;
 let controlWindow = null;
 let controlWindowLoadPromise = null;
@@ -1694,12 +1698,17 @@ function getSpeechAssetVariants(asset) {
     }));
 }
 
-async function createFileResponse(filePath) {
-    const fileBuffer = await fsp.readFile(filePath);
-    return new Response(fileBuffer, {
+async function createFileResponse(filePath, stat) {
+    stat ??= await fsp.stat(filePath);
+    const stream = fs.createReadStream(filePath, stat.size ? {
+        highWaterMark: Math.min(stat.size, 1024 * 1024), end: stat.size - 1
+    } : {});
+    // No Buffer -> Uint8Array copy in the Readable.toWeb adapter.
+    const body = ReadableStream.from(stream);
+    return new Response(body, {
         headers: {
             'content-type': guessSpeechModelMimeType(filePath),
-            'content-length': String(fileBuffer.byteLength)
+            'content-length': String(stat.size)
         }
     });
 }
@@ -1726,7 +1735,7 @@ function getLocalResourceRoots() {
         .filter((rootPath, index, roots) => roots.indexOf(rootPath) === index);
 }
 
-function parseLocalResourcePathFromUrl(requestUrl) {
+async function localResourceResponse(requestUrl) {
     const targetUrl = new URL(requestUrl);
     const rawPath = decodeURIComponent([
         targetUrl.hostname || '',
@@ -1751,8 +1760,11 @@ function parseLocalResourcePathFromUrl(requestUrl) {
         if (!isPathInsideRoot(candidatePath, rootPath)) {
             continue;
         }
-        if (fs.existsSync(candidatePath)) {
-            return candidatePath;
+        try {
+            const stat = await fsp.stat(candidatePath);
+            if (stat.isFile()) return createFileResponse(candidatePath, stat);
+        } catch (error) {
+            if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
         }
     }
 
@@ -1761,7 +1773,7 @@ function parseLocalResourcePathFromUrl(requestUrl) {
 
 async function handleLocalResourceProtocol(request) {
     try {
-        return createFileResponse(parseLocalResourcePathFromUrl(request.url));
+        return await localResourceResponse(request.url);
     } catch (error) {
         return new Response(String(error.message || error), {
             status: 404,
@@ -2717,7 +2729,7 @@ function resolveAgentRunLlmSettings(settings) {
             ...pickContextBudgetSettings(settings),
             provider,
             baseUrl: getDefaultProviderBaseUrl(provider),
-            model: getDefaultProviderModel(provider),
+            model: normalizeCloudModel(settings.model || settings.llmModel || persisted.model),
             apiKey: ''
         });
     }
@@ -3232,13 +3244,14 @@ let taskInteraction = null;
 function ensureTaskInteraction() {
     if (!taskInteraction) {
         taskInteraction = new AILISTaskInteraction({ rootDir: path.join(getPersistedAILISStateDir(), 'task-interaction'),
+            asyncJournal: true,
             gateway: ensureAILISGateway(), getSettings: getResolvedLlmSettings,
             getLegacyHistory: sessionId => ensureAILISChatHistoryStore().getSession(sessionId) });
         taskInteraction.on('event', event => {
-            for (const window of getOpenWindows()) window.webContents.send('ailis:task-event', event);
+            dispatchTaskEvent(chatWindow, petWindow, event);
         });
         taskInteraction.on('storage-error', event => {
-            for (const window of getOpenWindows()) window.webContents.send('ailis:task-event', { ...event, type: 'storage-error' });
+            dispatchTaskEvent(chatWindow, petWindow, { ...event, type: 'storage-error' });
         });
     }
     return taskInteraction;
@@ -4921,7 +4934,7 @@ function createChatWindow() {
 
     void loadWindowContent(chatWindow, 'chat.html')
         .then(() => {
-            if (desktopState.chatWindow.visible || taskInteractionPreview) {
+            if (desktopState.chatWindow.visible || taskInteractionPreview || process.argv.includes('--show-chat')) {
                 chatWindow.show();
             }
         })
@@ -5368,6 +5381,11 @@ function registerIpc() {
     ipcMain.handle('ailis:get-preferences', () => getRendererPreferences());
     ipcMain.handle('ailis:get-control-panel-state', () => getControlPanelState());
     ipcMain.handle('ailis:save-preferences', async (_event, payload = {}) => {
+        // The chat picker may have been waiting for permission while another window changed providers.
+        if (_event.sender === chatWindow?.webContents && payload?.llmModel &&
+            getResolvedLlmSettings().provider !== 'ailis-cloud') {
+            return getRendererPreferences();
+        }
         const preferences = applyPreferencesPatch(payload);
         if ('speechMode' in (payload || {}) && normalizeSpeechMode(payload.speechMode) === 'cosyvoice3') {
             const voiceWarmup = await warmupDesktopSpeechMode('cosyvoice3', {
@@ -5466,6 +5484,30 @@ function registerIpc() {
     ipcMain.handle('ailis:vision-capture', async (event, payload = {}) =>
         captureVisionSnapshot(event, payload)
     );
+    ipcMain.handle('ailis:cloud-models', () => listAilisCloudModels());
+    require('./chatgpt-desktop.cjs').registerPlan({
+        ipcMain, hasLegacyGrant: require('./desktop-llm-provider.cjs').hasLegacyGrant,
+        windows: () => [chatWindow, controlWindow],
+        trusted: event => [[chatWindow,'chat.html'], [controlWindow,'control.html']].some(([window, page]) => {
+            if (!window || window.isDestroyed() || event.sender !== window.webContents ||
+                event.senderFrame !== event.sender.mainFrame) return false;
+            const target = buildRendererUrl(page);
+            const url = path.isAbsolute(target) ? pathToFileURL(target).href : target;
+            return event.senderFrame.url.split(/[?#]/)[0] === url;
+        })
+    });
+    ipcMain.handle('ailis:open-astra-browser', async event => {
+        if (!chatWindow || chatWindow.isDestroyed() || event.sender !== chatWindow.webContents ||
+            event.senderFrame !== event.sender.mainFrame) return false;
+        const page = buildRendererUrl('chat.html');
+        const expected = path.isAbsolute(page) ? pathToFileURL(page).href : page;
+        if (event.senderFrame.url.split(/[?#]/)[0] !== expected) return false;
+        try {
+            return await openPairedAstraBrowser(url => shell.openExternal(url));
+        } catch {
+            return false;
+        }
+    });
     ipcMain.handle('ailis:llm-health-check', async (_event, payload = {}) => {
         const currentSettings = getResolvedLlmSettings();
         const incomingSettings = payload?.settings || {};
@@ -5723,13 +5765,17 @@ function registerIpc() {
         });
     });
     ipcMain.handle('ailis:task-current-session', (_event, payload = {}) => ensureTaskInteraction().currentSession(payload));
-    ipcMain.handle('ailis:task-session-list', () => ensureTaskInteraction().sessionList());
+    ipcMain.handle('ailis:task-session-list', () => ensureTaskInteraction().sessionListForIPC());
     ipcMain.handle('ailis:task-switch-session', (_event, payload = {}) => ensureTaskInteraction().switchSession(payload));
     ipcMain.handle('ailis:task-proactive', async (_event, payload = {}) => {
         await ensureAILISGatewayStarted('task_interaction_proactive');
         return ensureTaskInteraction().proactive(payload);
     });
-    ipcMain.handle('ailis:task-snapshot', (_event, payload = {}) => ensureTaskInteraction().snapshot(payload.sessionId));
+    ipcMain.handle('ailis:task-snapshot', async (_event, payload = {}) => {
+        const host = ensureTaskInteraction();
+        await host.prepare(payload.sessionId);
+        return host.snapshotForIPC(payload.sessionId, payload.since, undefined, payload.incremental === true);
+    });
     ipcMain.handle('ailis:task-receipt', (_event, payload = {}) => ensureTaskInteraction().receipt(payload));
     ipcMain.handle('ailis:task-submit', async (_event, payload = {}) => {
         await ensureAILISGatewayStarted('task_interaction');
@@ -5738,7 +5784,7 @@ function registerIpc() {
     ipcMain.handle('ailis:task-stop', (_event, payload = {}) => ensureTaskInteraction().stop(payload));
     ipcMain.handle('ailis:task-answer-user-input', (_event, payload = {}) => ensureTaskInteraction().answerUserInput(payload));
     ipcMain.handle('ailis:task-confirm-recovery', (_event, payload = {}) => ensureTaskInteraction().confirmRecovery(payload));
-    ipcMain.handle('ailis:task-resource', (_event, payload = {}) => ensureTaskInteraction().readResource(payload));
+    ipcMain.handle('ailis:task-resource', (_event, payload = {}) => ensureTaskInteraction().readResourceForIPC(payload));
     ipcMain.handle('ailis:task-tool-output', (_event, payload = {}) => ensureTaskInteraction().readToolOutput(payload));
     ipcMain.handle('ailis:task-reveal-file', (_event, payload = {}) => {
         const result = ensureTaskInteraction().locateFile(payload);
@@ -5981,6 +6027,14 @@ app.whenReady().then(async () => {
         console.warn('[periphery] Not started:', error.message);
     }
     registerIpc();
+    liveChip = require('./live/host.cjs').installLiveChip({
+        loadWindowContent,
+        getChat: () => chatWindow,
+        onActivity: payload => {
+            if (petWindow && !petWindow.isDestroyed() && !petWindow.webContents.isDestroyed())
+                petWindow.webContents.send('ailis:chat-control', { type:'live-activity', ...payload });
+        }
+    });
     void ensureAILISGatewayStarted('app_ready').catch((error) => {
         console.warn('[ailis-gateway] 启动失败：', error.message || error);
     });
@@ -6012,13 +6066,26 @@ app.whenReady().then(async () => {
     });
 });
 
-app.on('before-quit', () => {
+let drainingTaskLog = false;
+app.on('before-quit', event => {
+    if (taskInteraction?.writes.size) {
+        event.preventDefault();
+        if (!drainingTaskLog) {
+            drainingTaskLog = true;
+            void taskInteraction.drainAll().finally(() => {
+                drainingTaskLog = false;
+                app.quit();
+            });
+        }
+        return;
+    }
     console.log('[app] before-quit');
     if (editablePeriphery) {
         void editablePeriphery.close().catch(error => console.warn('[periphery]', error.message));
         editablePeriphery = null;
     }
     isQuitting = true;
+    liveChip?.dispose();
     quickControls?.dispose();
     if (visionRegionSelectionRequest) {
         cancelVisionRegionSelection();

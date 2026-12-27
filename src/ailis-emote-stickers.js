@@ -188,7 +188,13 @@ const TOKEN_TO_STICKER = new Map(
     AILIS_EMOTE_STICKERS.flatMap((sticker) => sticker.tokens.map((token) => [token, sticker]))
 );
 
-const SORTED_TOKENS = [...TOKEN_TO_STICKER.keys()].sort((left, right) => right.length - left.length);
+// Only test candidates beginning with this code point, longest variant first.
+const TOKENS_BY_START = new Map();
+for (const token of [...TOKEN_TO_STICKER.keys()].sort((a, b) => b.length - a.length)) {
+    const start = token.codePointAt(0);
+    if (!TOKENS_BY_START.has(start)) TOKENS_BY_START.set(start, []);
+    TOKENS_BY_START.get(start).push(token);
+}
 
 function createResourceUrl(relativePath = '') {
     const normalizedPath = String(relativePath || '').replace(/\\/g, '/').replace(/^\/+/, '');
@@ -224,18 +230,18 @@ export function resolveAilisEmoteSticker(token) {
 export function splitTextByAilisEmoteTokens(text = '') {
     const source = String(text || '');
     const parts = [];
-    let buffer = '';
+    let textStart = 0;
     let index = 0;
 
     const flushBuffer = () => {
-        if (buffer) {
-            parts.push({ type: 'text', text: buffer });
-            buffer = '';
+        if (textStart < index) {
+            parts.push({ type: 'text', text: source.slice(textStart, index) });
         }
     };
 
     while (index < source.length) {
-        const matchedToken = SORTED_TOKENS.find((token) => source.startsWith(token, index));
+        const point = source.codePointAt(index);
+        const matchedToken = TOKENS_BY_START.get(point)?.find((token) => source.startsWith(token, index));
         if (matchedToken) {
             flushBuffer();
             parts.push({
@@ -244,12 +250,12 @@ export function splitTextByAilisEmoteTokens(text = '') {
                 sticker: resolveAilisEmoteSticker(matchedToken)
             });
             index += matchedToken.length;
+            textStart = index;
             continue;
         }
 
-        const nextChar = Array.from(source.slice(index))[0] || source[index];
-        buffer += nextChar;
-        index += nextChar.length;
+        // Advance one Unicode character without copying the remaining string.
+        index += point > 0xffff ? 2 : 1;
     }
 
     flushBuffer();

@@ -201,6 +201,7 @@ class DesktopASRManager {
         this.probePython = probePython;
         this.generation = 0;
         this.workerStartPromise = null;
+        this.probingChild = null;
         this.child = null;
         this.pending = new Map();
         this.nextRequestId = 1;
@@ -310,7 +311,7 @@ class DesktopASRManager {
         return path.join(__dirname, 'desktop_asr_worker.py');
     }
 
-    async resolvePythonCommand() {
+    async resolvePythonCommand(probe = this.probePython) {
         if (this.pythonCommand) {
             return this.pythonCommand;
         }
@@ -347,6 +348,7 @@ class DesktopASRManager {
                 candidates.push({
                     source: 'packaged-asr-runtime',
                     command: manifestPython,
+                    selfContained: manifest.selfContained === true,
                     args: [],
                     env: runtimeEnv
                 });
@@ -412,7 +414,7 @@ class DesktopASRManager {
             const key = JSON.stringify([candidate.command, candidate.args, candidate.env]);
             if (seen.has(key)) continue;
             seen.add(key);
-            const result = await this.probePython(candidate);
+            const result = await probe(candidate);
             if (generation !== this.generation) throw new Error('ASR runtime configuration changed; retry the request');
             if (result.ok) {
                 this.pythonCommand = candidate;
@@ -449,8 +451,36 @@ class DesktopASRManager {
         }
 
         const generation = this.generation;
-        const python = await this.resolvePythonCommand();
+        // The bundled worker can verify its own native dependencies. Keep that
+        // interpreter (and its loaded modules) only after a successful reply.
+        let verifiedChild;
+        const python = await this.resolvePythonCommand(async candidate => {
+            if (!candidate.selfContained || this.probePython !== probeAsrPython) {
+                return this.probePython(candidate);
+            }
+            let child;
+            try {
+                child = this.spawnWorker(candidate, workerScriptPath);
+                this.probingChild = child;
+                const result = await this.requestWorker(child, 'check_dependencies', {}, 60000);
+                if (result.verified !== true) throw new Error('Incomplete ASR dependency check');
+                verifiedChild = child;
+                return { ok: true };
+            } catch (error) {
+                if (child && !child.killed && child.exitCode == null) child.kill();
+                return { ok: false, error: error.message };
+            } finally {
+                // close() must still see the worker between verification and promotion.
+                if (!verifiedChild && this.probingChild === child) this.probingChild = null;
+            }
+        });
         if (generation !== this.generation) throw new Error('ASR runtime configuration changed; retry the request');
+        this.child = verifiedChild || this.spawnWorker(python, workerScriptPath);
+        if (verifiedChild) this.probingChild = null;
+        return this.child;
+    }
+
+    spawnWorker(python, workerScriptPath) {
         const cacheDir = this.resolveCacheDir();
         const child = spawn(
             python.command,
@@ -503,7 +533,7 @@ class DesktopASRManager {
             }
 
             const pendingRequest = this.pending.get(String(payload.id));
-            if (!pendingRequest) {
+            if (!pendingRequest || pendingRequest.child !== child) {
                 return;
             }
 
@@ -518,13 +548,23 @@ class DesktopASRManager {
             pendingRequest.reject(new Error(payload.error || '本地语音识别失败'));
         });
 
+        let probeError = '';
         child.stderr.on('data', (chunk) => {
             const message = String(chunk || '').trim();
             if (message) {
+                if (this.probingChild === child) probeError = message.slice(-2048);
                 console.log(`[ASR] ${message}`);
             }
         });
 
+        const rejectPending = error => {
+            for (const [requestId, request] of this.pending) {
+                if (request.child !== child) continue;
+                this.pending.delete(requestId);
+                clearTimeout(request.timeoutId);
+                request.reject(error);
+            }
+        };
         child.on('close', (code, signal) => {
             if (this.child === child) {
                 this.child = null;
@@ -535,24 +575,24 @@ class DesktopASRManager {
                 ? '本地语音识别进程已退出'
                 : `本地语音识别进程已退出（code=${code ?? 'null'}, signal=${signal ?? 'null'}）`;
 
-            for (const [requestId, pendingRequest] of this.pending.entries()) {
-                if (pendingRequest.child !== child) continue;
-                clearTimeout(pendingRequest.timeoutId);
-                pendingRequest.reject(new Error(errorMessage));
-                this.pending.delete(requestId);
-            }
+            rejectPending(new Error(this.probingChild === child && probeError ? probeError : errorMessage));
         });
 
         child.on('error', (error) => {
+            rejectPending(error);
             console.error('[ASR] 无法启动本地识别 worker：', error);
         });
 
-        this.child = child;
+        child.stdin.on('error', rejectPending);
         return child;
     }
 
     async sendRequest(action, payload = {}) {
         const child = await this.ensureWorker();
+        return this.requestWorker(child, action, payload);
+    }
+
+    requestWorker(child, action, payload, timeoutMs = 10 * 60 * 1000) {
         const requestId = String(this.nextRequestId++);
         const requestPayload = {
             id: requestId,
@@ -564,7 +604,7 @@ class DesktopASRManager {
             const timeoutId = setTimeout(() => {
                 this.pending.delete(requestId);
                 reject(new Error('本地语音识别请求超时'));
-            }, 10 * 60 * 1000);
+            }, timeoutMs);
 
             this.pending.set(requestId, {
                 child,
@@ -627,6 +667,8 @@ class DesktopASRManager {
             pending.reject(new Error('本地语音识别运行时已关闭或配置已变更，请重新识别。'));
         }
         this.pending.clear();
+        if (this.probingChild && !this.probingChild.killed) this.probingChild.kill();
+        this.probingChild = null;
         if (!this.child || this.child.killed) {
             return;
         }

@@ -1,4 +1,5 @@
 import {skinToneGLSL} from './r12-skin-tone.js';
+import {r12FlushMeshes} from './r12-mesh-cache.js';
 
 // Only the unmasked, unlit skin overlays of the joined R12 speech rig.
 // Feather the edge over the *moving* parent limb, not along an atlas row:
@@ -159,6 +160,7 @@ export function attachJointMaterial(app,model,rig){
         if(part && (rig.gesture||rig.directed?.wrists||rig.cheekExit?.wrists) && m===core && this.gl===gl &&
             d.opacities[i]>.99 && d.opacities[part.parent]>.99 && !this.isGeneratingMask() &&
             !this.getClippingContextBufferForDraw() && !m.getDrawableBlendMode(i) && this.isPremultipliedAlpha()){
+            this[r12FlushMeshes]?.();
             if(material===undefined)material=skinMaterial(gl);
             const texture=this.getBindedTextures().getValue(m.getDrawableTextureIndex(i));
             if(texture && material?.draw(this,m,i,part,texture,!!(rig.gesture || (rig.outgoing??rig).directed?.illustrated) && part.elbow))return;

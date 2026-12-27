@@ -218,6 +218,64 @@ test('simultaneous warmup and recognition share worker startup', async () => {
     assert.equal(starts, 1);
 });
 
+function bundledManager(replies) {
+    const manager = new DesktopASRManager({ app: createFakeApp() });
+    manager.getWorkerScriptPath = () => process.execPath;
+    manager.getPackagedAsrRuntimeRoots = () => replies.map((_, i) => path.join(tempRoot, 'bundle-' + i));
+    manager.getAsrRuntimeManifest = () => ({ selfContained: true, asrPython: process.execPath });
+    const children = [];
+    manager.spawnWorker = () => {
+        const index = children.length;
+        const child = {
+            killed: false,
+            kill() { this.killed = true; },
+            stdin: { write(line) {
+                const { action, id } = JSON.parse(line);
+                assert.equal(action, 'check_dependencies');
+                const result = replies[index];
+                if (result === undefined) return;
+                const pending = manager.pending.get(id);
+                manager.pending.delete(id);
+                clearTimeout(pending.timeoutId);
+                if (result instanceof Error) pending.reject(result);
+                else pending.resolve(result);
+            } }
+        };
+        children.push(child);
+        return child;
+    };
+    return { manager, children };
+}
+
+test('concurrent starts keep the same checked bundled worker without a second interpreter', async () => {
+    const { manager, children } = bundledManager([{ verified: true }]);
+    const pair = await Promise.all([manager.ensureWorker(), manager.ensureWorker()]);
+    assert.equal(children.length, 1);
+    assert.ok(pair.every(child => child === children[0]));
+    assert.equal(await manager.ensureWorker(), children[0]);
+    manager.close();
+    assert.equal(children[0].killed, true);
+});
+
+test('native import failure and incomplete verification both discard the candidate', async () => {
+    const { manager, children } = bundledManager([new Error('DLL import failed'), {}, { verified: true }]);
+    const worker = await manager.ensureWorker();
+    assert.equal(worker, children[2]);
+    assert.deepEqual(children.map(c => c.killed), [true, true, false]);
+    manager.close();
+});
+
+test('closing during the bundled probe cancels the child and pending request', async () => {
+    const { manager, children } = bundledManager([undefined]);
+    const started = manager.ensureWorker();
+    manager.close();
+    await assert.rejects(started, /configuration changed/);
+    assert.ok(children[0].killed);
+    assert.equal(manager.pending.size, 0);
+    assert.equal(manager.child, null);
+    assert.equal(manager.pythonCommand, null);
+});
+
 test('real async probe returns spawn errors without blocking or trusting a manifest', async () => {
     const result = await probeAsrPython({ command: path.join(tempRoot, 'missing-python.exe') });
     assert.equal(result.ok, false);
