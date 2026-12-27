@@ -11,7 +11,7 @@ body:
     id: version
     attributes:
       label: AILIS version
-      placeholder: v1.4.1 or commit SHA
+      placeholder: v1.8.2 or commit SHA
     validations:
       required: true
   - type: dropdown
@@ -21,6 +21,9 @@ body:
       options:
         - Windows installer
         - Windows portable
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux (AppImage, DEB, or tar.gz)
         - Source checkout
     validations:
       required: true
@@ -53,7 +56,7 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: Windows version, relevant hardware, model/provider, and whether voice, screen context, files, network, or computer control were used.
+      description: OS version, package format, relevant hardware, model/provider, and whether voice, screen context, files, network, or computer control were used.
   - type: textarea
     id: evidence
     attributes:

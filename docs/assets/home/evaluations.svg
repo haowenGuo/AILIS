@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="322" viewBox="0 0 800 322" role="img" aria-labelledby="title desc">
+  <title id="title">AILIS project evaluations</title>
+  <desc id="desc">GAIA: 126 automatic matches and 21 additional answers accepted in offline review, 147 of 165. LoCoMo: 1315 of 1540 regular questions. Terminal-Bench 2.1: 70 of 78 selected tasks. Agents' Last Exam: mean reward 49.35 out of 100 on 98 tasks.</desc>
+  <defs>
+    <linearGradient id="sky" x2=".9" y2="1">
+      <stop stop-color="#172c54"/>
+      <stop offset=".6" stop-color="#101e3c"/>
+      <stop offset="1" stop-color="#292747"/>
+    </linearGradient>
+    <pattern id="review" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+      <rect width="7" height="7" fill="#ffce91"/>
+      <path d="M0 0V7" stroke="#a76142" stroke-width="2"/>
+    </pattern>
+    <g id="track">
+      <rect width="336" height="10" rx="3" fill="#384a6b"/>
+      <path d="M84 14v4m84-4v4m84-4v4" stroke="#8d9eba" stroke-width="1.5"/>
+    </g>
+  </defs>
+  <rect width="800" height="322" rx="18" fill="url(#sky)"/>
+  <path d="M400 21v280M24 161h752" stroke="#a8c7ff" stroke-opacity=".22"/>
+  <g font-family="Segoe UI,Helvetica,Arial,sans-serif" font-weight="600" fill="#f7faff">
+    <g font-size="24" fill="#d4e3ff">
+      <text x="32" y="46">GAIA</text>
+      <text x="432" y="46">LoCoMo</text>
+      <text x="32" y="204">Terminal-Bench 2.1*</text>
+      <text x="432" y="204">Agents&#8217; Last Exam</text>
+    </g>
+    <g font-size="41">
+      <text x="30" y="99">89.09%</text>
+      <text x="430" y="99">85.39%</text>
+      <text x="30" y="257">89.74%</text>
+      <text x="430" y="257">49.35<tspan font-size="25" fill="#d4e3ff"> / 100</tspan></text>
+    </g>
+    <g font-size="22" text-anchor="end" font-weight="400" fill="#d4e3ff">
+      <text x="368" y="98">147 / 165</text>
+      <text x="768" y="98">1,315 / 1,540</text>
+      <text x="368" y="256">70 / 78</text>
+      <text x="768" y="256">n = 98</text>
+    </g>
+  </g>
+  <g transform="translate(32 116)">
+    <use href="#track"/>
+    <rect width="256.58" height="10" rx="3" fill="#88caff"/>
+    <rect x="256.58" width="42.76" height="10" fill="url(#review)"/>
+  </g>
+  <g transform="translate(432 116)">
+    <use href="#track"/>
+    <rect width="286.91" height="10" rx="3" fill="#88caff"/>
+  </g>
+  <g transform="translate(32 274)">
+    <use href="#track"/>
+    <rect width="301.54" height="10" rx="3" fill="#88caff"/>
+  </g>
+  <g transform="translate(432 274)">
+    <use href="#track"/>
+    <rect width="165.82" height="10" rx="3" fill="#eab6df"/>
+  </g>
+</svg>

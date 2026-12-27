@@ -2,6 +2,8 @@
 
 The TypeScript layer introduced in 1.7 remains independent of the V3 model connection and R12 renderer. The ordinary desktop startup (including the packaged app) mounts a per-user TypeScript application on top of the existing product documents. There is no special trial switch and no bundled demo. Headless Agent/world-service entry points do not start this UI host.
 
+For a working example of a pet-only interaction, see [Starlight](../examples/starlight.md).
+
 | Owner | Source |
 | --- | --- |
 | First-launch seed, independent service document, document attachment | `electron/periphery/host.cjs` |
