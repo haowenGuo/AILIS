@@ -1,4 +1,5 @@
 const path = require('node:path');
+const { showButterDialog } = require('./butter-dialog.cjs');
 const { pathToFileURL, fileURLToPath } = require('node:url');
 const { isTrustedExtensionsSender } = require('./ailis-mcp-management.cjs');
 const S = require('./ailis-self-update-store.cjs');
@@ -38,7 +39,7 @@ function registerSelfUpdateIpc({ ipcMain, app, dialog, BrowserWindow, getChatWin
                 if (!trusted() || isBusy()) S.fail('state_changed', 'Task or window changed during evidence selection');
                 const reportPath = selected.filePaths[0];
                 const review = manager.reviewRegression(record.id, request.digest, reportPath);
-                const consent = await dialog.showMessageBox(getChatWindow(), { type: 'warning', title: 'AILIS',
+                const consent = await showButterDialog(getChatWindow(), { primaryId: 1, title: 'AILIS',
                     message: '确认这份官方回归记录的来源及逐题日志？',
                     detail: review.results.map(row => `${row.taskId}: ${row.baseline} → ${row.candidate}`).join('\n') +
                         '\n\n已校验题目、配置、源码绑定和文件哈希。日志来源及协议、状态检查仍需你确认；这不是远程签名认证。',
@@ -79,7 +80,8 @@ function registerSelfUpdateIpc({ ipcMain, app, dialog, BrowserWindow, getChatWin
             if (record?.requiresHarnessRegression && !manager.hasRegressionApproval?.(record)) S.fail('harness_regression_required', 'Official paired Harness regression is required before application.');
             const before = S.readActivation(manager.root);
             if (!record && !before.active) S.fail('no_previous_version', 'The installed base version is already active.');
-            const result = await dialog.showMessageBox(getChatWindow(), {
+            const result = await showButterDialog(getChatWindow(), {
+                primaryId: 1,
                 type: 'warning', title: 'AILIS',
                 message: record ? `应用「${record.title}」并刷新界面？` : '恢复上一版界面？',
                 detail: record ? `共 ${record.changes.length} 个外围源文件变更。Agent 内核不会替换或重启。\n界面会刷新，请先保存未发送的输入；对话和记忆不会回退。` : '仅切换外围版本，不重启 Agent，不回滚对话、记忆和用户文件。',

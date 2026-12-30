@@ -64,6 +64,24 @@ async function authorize(open, hostId, account, signal) {
     const { promise, resolve, reject } = Promise.withResolvers();
     const listener = http.createServer((req, res) => {
         const finish = (status, text) => {
+            // Only fixed completion text. Never echo the URL, state, code or provider data.
+            if (used && (status === 200 || status === 400)) {
+                const nonce = random();
+                res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+                    'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+                    'Referrer-Policy': 'no-referrer' });
+                const heading = status === 200 ? '已收到授权信息' : '未能完成登录';
+                const next = status === 200 ? '请返回 AILIS 查看登录结果。现在可以关闭此页。' : '请返回 AILIS 重试，原来的模型选择已保留。';
+                res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>AILIS · ChatGPT</title>
+<style nonce="${nonce}">
+body{margin:0;display:grid;min-height:100svh;place-items:center;color:#101931;background:radial-gradient(#1019311a 1px,transparent 1px) 0 0/18px 18px #fffef9;font:16px/1.6 system-ui,sans-serif}
+main{width:min(440px,90vw);border:2px solid;border-radius:22px;box-shadow:0 4px,0 16px 42px #10193118;background:white;overflow:hidden}
+header{background:linear-gradient(112deg,#ffcf24,#ffe26b 65%,#ffd340);padding:15px 24px;border-bottom:2px solid;font-weight:800;font-size:19px}
+h1{margin:22px 24px 6px;font-size:21px}p{color:#495066;margin:0 24px 26px}
+</style><main><header>AILIS ✦ · ChatGPT</header><h1>${heading}</h1><p>${next}</p></main></html>`);
+                return;
+            }
             res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store',
                 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'", 'Referrer-Policy': 'no-referrer' });
             res.end(text);

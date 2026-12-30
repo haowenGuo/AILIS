@@ -55,7 +55,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
             const fixture = document.createElement('div');
             fixture.innerHTML = '<div class="message-item message-user">用户</div><div class="message-item message-ai">回答</div>';
             document.getElementById('message-list').append(fixture);
-            const selectors = ['#chat-shell', '#chat-header', '.chat-brand-avatar', '#chat-title', '#conversation', '#composer', '#message-input', '#send-btn', '.message-user', '.message-ai'];
+            const selectors = ['#chat-shell', '#chat-header', '#chat-brand .butter-brand', '#chat-title', '#conversation', '#composer', '#message-input', '#send-btn', '.message-user', '.message-ai'];
             const styles = selectors.map(selector => {
                 const element = document.querySelector(selector); const style = getComputedStyle(element);
                 return [selector, ...['backgroundColor', 'backgroundImage', 'color', 'borderRadius', 'borderTopWidth', 'padding', 'fontFamily', 'fontSize', 'display'].map(key => style[key])];

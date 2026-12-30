@@ -37,7 +37,8 @@ function encryptedFile(app, safeStorage) {
 }
 
 function registerPlan({ ipcMain, trusted, windows, hasLegacyGrant }) {
-    const { app, net, safeStorage, shell, dialog, BrowserWindow } = require('electron');
+    const { app, net, safeStorage, shell, BrowserWindow } = require('electron');
+    const { showButterDialog } = require('./butter-dialog.cjs');
     client = createPlan({ ...encryptedFile(app, safeStorage),
         request: (url, init) => net.fetch(url, init),
         open: url => shell.openExternal(url) });
@@ -54,8 +55,8 @@ function registerPlan({ ipcMain, trusted, windows, hasLegacyGrant }) {
     ipcMain.handle('ailis:chatgpt-plan', async (event, action) => {
         if (!trusted(event)) return failure(new PlanError('请在 AILIS 桌面版操作。'));
         const window = BrowserWindow.fromWebContents(event.sender);
-        const ask = async (message, detail, buttons) => (await dialog.showMessageBox(window, {
-            type: 'info', title: 'AILIS · ChatGPT', message, detail, buttons, noLink: true,
+        const ask = async (message, detail, buttons, dangerId) => (await showButterDialog(window, {
+            title: 'AILIS · ChatGPT', message, detail, buttons, primaryId: 0, dangerId,
             cancelId: buttons.length - 1, defaultId: 0
         })).response;
         try {
@@ -79,7 +80,7 @@ function registerPlan({ ipcMain, trusted, windows, hasLegacyGrant }) {
                             ['Continue with ChatGPT', '使用其他账号', '取消'];
                         const choice = await ask(title, state.connected
                             ? (state.model?.name || '当前账号未提供 Astra') + ' · 使用自己的 ChatGPT 套餐。'
-                            : '使用原来的 ChatGPT 账号，或登录其他账号。', buttons);
+                            : '使用原来的 ChatGPT 账号，或登录其他账号。', buttons, state.connected ? 2 : undefined);
                         if (state.connected && choice === 1) {
                             await shell.openExternal('https://chatgpt.com/settings/usage');
                             return {ok:true,...state};

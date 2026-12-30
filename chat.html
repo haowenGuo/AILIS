@@ -13,9 +13,9 @@
     <div id="chat-shell">
         <header id="chat-header">
             <div id="chat-brand">
-                <img class="chat-brand-avatar" src="./Resources/Emotes/ailis-small/wave.png" alt="" width="36" height="42">
+                <span class="butter-brand" aria-hidden="true"></span>
                 <div id="chat-header-text">
-                    <div id="chat-title">AILIS</div>
+                    <div id="chat-title" class="butter-name">AILIS</div>
                 </div>
             </div>
             <div id="chat-header-actions">
@@ -47,14 +47,14 @@
                         <fieldset id="chat-appearance">
                             <legend>背景颜色</legend>
                             <div class="chat-color-presets">
-                                <button type="button" class="chat-color-swatch" data-chat-color="#edf5fc" style="--swatch: #edf5fc" aria-label="淡蓝" title="淡蓝" aria-pressed="true"></button>
+                                <button type="button" class="chat-color-swatch" data-chat-color="#edf5fc" style="--swatch: #edf5fc" aria-label="淡蓝" title="淡蓝" aria-pressed="false"></button>
                                 <button type="button" class="chat-color-swatch" data-chat-color="#fff2f5" style="--swatch: #fff2f5" aria-label="浅粉" title="浅粉" aria-pressed="false"></button>
                                 <button type="button" class="chat-color-swatch" data-chat-color="#eef7f2" style="--swatch: #eef7f2" aria-label="薄荷" title="薄荷" aria-pressed="false"></button>
-                                <button type="button" class="chat-color-swatch" data-chat-color="#ffffff" style="--swatch: #ffffff" aria-label="白色" title="白色" aria-pressed="false"></button>
+                                <button type="button" class="chat-color-swatch" data-chat-color="#ffffff" style="--swatch: #ffffff" aria-label="白色" title="白色" aria-pressed="true"></button>
                             </div>
                             <label class="chat-custom-color" for="chat-background-color">
                                 <span>自定义</span>
-                                <input id="chat-background-color" type="color" value="#edf5fc">
+                                <input id="chat-background-color" type="color" value="#ffffff">
                             </label>
                             <span id="chat-color-notice" role="status" hidden></span>
                             <label class="chat-companion-toggle" for="chat-companion-motion">
@@ -98,7 +98,7 @@
         <main id="conversation" aria-label="对话记录">
             <div id="message-list" role="log" aria-label="对话记录" aria-live="polite" aria-relevant="additions text"></div>
             <div id="chat-empty-state">
-                <img src="./Resources/Emotes/ailis/wave.png" alt="" width="100" height="118">
+                <i class="checklist-sticker" aria-hidden="true"></i>
                 <h1>今天，想聊点什么？</h1>
             </div>
             <button id="scroll-to-latest" type="button" hidden>
@@ -162,7 +162,7 @@
                         </button>
                     </div>
                     <button id="send-btn" class="icon-btn" type="button" aria-label="发送" title="发送" data-mode="send">
-                        <svg data-icon="arrow-up" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
+                        <svg data-icon="arrow-up" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 3 10.2l7.9 2.9L14 21Z" fill="white"/><path d="m11 13 4.5-4.5"/></svg>
                         <svg data-icon="square" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg>
                         <span class="sr-only">发送</span>
                     </button>

@@ -7,6 +7,7 @@ if (process.type === 'renderer') {
     window.addEventListener('unhandledrejection', (event) => window.panelErrors.push(String(event.reason)));
     window.ailisDesktop = {
         platform: 'electron',
+            restoreDefaultPreferences: () => { throw Error('cancel must not reset settings'); },
         getControlPanelState: () => ipcRenderer.invoke('mode-test:state'),
         savePreferences: (prefs) => ipcRenderer.invoke('mode-test:save', prefs),
         minimizeCurrentWindow: () => ipcRenderer.invoke('mode-test:action', 'minimize'),
@@ -20,7 +21,7 @@ if (process.type === 'renderer') {
     const path = require('node:path');
     const os = require('node:os');
     const http = require('node:http');
-    const root = path.resolve(__dirname, '..', process.env.AILIS_PANEL_TEST_DIST === '1' ? 'dist' : '.');
+    const root = path.resolve(__dirname, '..', 'dist');
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ailis-panel-test-'));
     app.setPath('userData', temp);
     app.disableHardwareAcceleration();
@@ -91,10 +92,25 @@ if (process.type === 'renderer') {
                     document.querySelector('#app-version')?.textContent === 'vtest')) return;
                 await new Promise((resolve) => setTimeout(resolve, 50));
             }
-            throw new Error('panel initialization failed: ' + await evaluate(() => document.body.innerText.slice(-1200)));
+            throw new Error('panel initialization failed: ' + await evaluate(() => window.panelErrors.join('; ') + document.body.innerText.slice(-500)));
         }
         await window.loadURL(`${base}/control.html`);
         await ready();
+        assert.ok(await evaluate(() => {
+            const button = document.getElementById('reset-btn');
+            button.focus();
+            button.click();
+            const confirm = document.querySelector('dialog.butter-dialog[open]');
+            return !!confirm && confirm.querySelector('.is-danger')?.textContent === '恢复默认' &&
+                document.activeElement.textContent === '取消';
+        }), 'restore asks first, focused on cancel');
+        await new Promise(resolve => setTimeout(resolve, 120));
+        fs.writeFileSync(path.join(temp, 'restore-confirm.png'), (await window.webContents.capturePage()).toPNG());
+        await evaluate(() => document.querySelector('.butter-dialog .butter-close').click());
+        await new Promise(resolve => setTimeout(resolve, 80));
+        assert.ok(await evaluate(() => !document.querySelector('dialog.butter-dialog') &&
+            document.activeElement.id === 'reset-btn' && document.getElementById('llm-model').value === 'my-ds-model'),
+            'dismiss keeps preferences and returns focus');
         const searchResult = await evaluate(() => {
             const $=id=>document.getElementById(id);
             $('llm-api-key').value='synthetic-private-do-not-index';
@@ -102,14 +118,15 @@ if (process.type === 'renderer') {
             const opened=$('settings-search').open && document.activeElement===$('settings-search-input');
             $('settings-search-input').value='synthetic-private-do-not-index'; $('settings-search-input').dispatchEvent(new Event('input'));
             const excludesSecrets=$('settings-search-results').children.length===0;
-            $('settings-search-input').value='渲染分辨率'; $('settings-search-input').dispatchEvent(new Event('input'));
+            $('settings-search-input').value='气泡比例'; $('settings-search-input').dispatchEvent(new Event('input'));
             const found=$('settings-search-results').children.length===1;
             $('settings-search-input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
             $('llm-api-key').value='';
             return {opened,excludesSecrets,found,closed:!$('settings-search').open};
         });
         await new Promise(resolve=>setTimeout(resolve,80));
-        assert.ok(await evaluate(() => document.getElementById('page-appearance').classList.contains('is-active') && document.activeElement.id==='render-resolution-scale' && document.activeElement.closest('details').open),'search opens page and nested setting');
+        assert.ok(await evaluate(() => document.getElementById('page-appearance').classList.contains('is-active') && document.activeElement.id==='avatar-bubble-scale' && document.activeElement.closest('details').open),'search opens page and nested setting');
+        assert.ok(await evaluate(() => !document.getElementById('render-resolution-scale').checkVisibility()),'legacy VRM controls remain hidden');
         for (const [name,value] of Object.entries(searchResult)) assert.ok(value,`settings search: ${name}`);
         assert.equal(saves,0,'search never saves or changes preferences');
         fs.writeFileSync(path.join(temp,'search-target.png'),(await window.webContents.capturePage()).toPNG());
@@ -124,17 +141,17 @@ if (process.type === 'renderer') {
             const $ = (id) => document.getElementById(id);
             const visible = (id) => $(id).checkVisibility();
             const result = {
-                fivePages: document.querySelectorAll('[data-control-page]').length === 5 &&
-                    [...document.querySelectorAll('#control-nav button')].map(el => el.dataset.controlPageTarget).join(',') === 'model,appearance,voice,agent,advanced',
+                fourPages: document.querySelectorAll('[data-control-page]').length === 4 &&
+                    [...document.querySelectorAll('#control-nav button')].map(el => el.dataset.controlPageTarget).join(',') === 'model,appearance,voice,settings',
                 defaultModel: $('page-model').classList.contains('is-active'),
                 removedUnused: !$('page-overview') && !$('character-install-sample-btn') && !$('tts-rate'),
                 compactStatus: document.querySelector('.model-status-board').getBoundingClientRect().height < 65,
                 collapsedOptional: !$('vision-model-settings').open && !$('email-settings').open,
-                pageHeadings: document.querySelectorAll('.page-intro h2').length === 5,
+                pageHeadings: document.querySelectorAll('.page-intro h2').length === 4,
                 readableLabels: Number.parseFloat(getComputedStyle(document.querySelector('#page-model .field-label')).fontSize) >= 14,
                 characterFirst: document.querySelector('#page-appearance .section-grid').firstElementChild.id === 'section-character',
-                advancedTools: $('open-agent-lab-btn').closest('[data-control-page]').id === 'page-advanced' &&
-                    $('runtime-components-panel').closest('[data-control-page]').id === 'page-advanced'
+                advancedTools: $('open-agent-lab-btn').closest('[data-control-page]').id === 'page-settings' &&
+                    $('runtime-components-panel').closest('[data-control-page]').id === 'page-settings'
             };
             $('tab-voice').click();
             const output = $('section-voice').getBoundingClientRect();
@@ -235,7 +252,7 @@ if (process.type === 'renderer') {
         await evaluate(() => document.getElementById('tab-voice').click());
         await new Promise((resolve) => setTimeout(resolve, 200));
         fs.writeFileSync(path.join(temp, 'voice-page.png'), (await window.webContents.capturePage()).toPNG());
-        for (const page of ['appearance', 'agent', 'advanced']) {
+        for (const page of ['appearance', 'settings']) {
             await window.webContents.executeJavaScript(`document.getElementById('tab-${page}').click()`);
             await new Promise((resolve) => setTimeout(resolve, 200));
             fs.writeFileSync(path.join(temp, `${page}-page.png`), (await window.webContents.capturePage()).toPNG());
@@ -267,7 +284,7 @@ if (process.type === 'renderer') {
         for (const width of [1280, 960, 640, 400]) {
             window.setSize(width, 900);
             await new Promise((resolve) => setTimeout(resolve, 100));
-            for (const page of ['model', 'appearance', 'voice', 'agent', 'advanced']) {
+            for (const page of ['model', 'appearance', 'voice', 'settings']) {
                 await window.webContents.executeJavaScript(`document.getElementById('tab-${page}').click()`);
                 const geometry = await evaluate(() => {
                     const content = document.getElementById('content');
@@ -295,7 +312,7 @@ if (process.type === 'renderer') {
             const model = document.getElementById('tab-model');
             model.click();
             model.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-            const end = document.activeElement.id === 'tab-advanced';
+            const end = document.activeElement.id === 'tab-settings';
             document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
             const home = document.activeElement.id === 'tab-model';
             model.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));

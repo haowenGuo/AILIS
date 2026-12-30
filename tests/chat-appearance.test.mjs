@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chatPalette, normalizeChatColor, DEFAULT_CHAT_BACKGROUND } from '../src/chat-appearance.js';
 
-test('chat defaults to pale blue and accepts only complete hex colors', () => {
-    assert.equal(DEFAULT_CHAT_BACKGROUND, '#edf5fc');
+test('chat defaults to white paper and preserves saved background colors', () => {
+    assert.equal(DEFAULT_CHAT_BACKGROUND, '#ffffff');
+    assert.equal(normalizeChatColor('#edf5fc'), '#edf5fc');
     for (const value of [null, undefined, '', '#fff', 'red', 'url(x)', '#gggggg']) {
         assert.equal(normalizeChatColor(value), DEFAULT_CHAT_BACKGROUND);
     }

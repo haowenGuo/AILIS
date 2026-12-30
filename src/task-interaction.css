@@ -57,12 +57,20 @@
 .task-image-open { display:block; max-width:100%; padding:0; background:transparent; border:0; border-radius:12px; cursor:zoom-in; }
 .task-image img { display:block; max-width:100%; max-height:320px; border:1px solid #ddd; border-radius:12px; object-fit:contain; }
 .task-image figcaption { font-size:12px; opacity:.7; margin:6px 0; }
-.task-viewer { width:min(1050px,92vw); max-height:88vh; border:1px solid #dddde5; border-radius:16px; background:#fff; color:#26262a; padding:20px; }
-.task-viewer::backdrop { background:#17172166; }
+.task-viewer { --inset:20px; box-sizing:border-box; width:min(1050px,92vw); max-height:88vh; border:2px solid var(--ink); border-radius:18px; background:#fff; color:var(--ink); padding:var(--inset); box-shadow:var(--press),0 18px 48px #10193124; }
+.task-viewer::backdrop { background:#10193152; }
 .task-viewer.task-viewer-expanded { width:96vw; max-width:96vw; height:94vh; max-height:94vh; box-sizing:border-box; }
 .task-viewer-expanded .task-html-preview { height:72vh; }
-.task-viewer>header>strong { margin-right:auto; }
-.task-viewer>header { display:flex; justify-content:space-between; gap:12px; align-items:center; margin-bottom:16px; }
+.task-viewer>header>strong { flex:1 1 100px; overflow-wrap:anywhere; }
+.task-viewer>header {
+    display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:calc(-1 * var(--inset)) calc(-1 * var(--inset)) 16px;
+    background:var(--butter-fill); padding:12px var(--inset); border-bottom:2px solid var(--ink);
+    font:700 16px/1.5 "AILIS Panel Round",var(--round); color:var(--ink);
+}
+.task-viewer>header .task-button, .task-question-actions button {
+    background:#fff; color:var(--ink); font-weight:700; border:1.5px solid var(--ink); box-shadow:0 2px var(--ink);
+}
+.task-viewer>header .task-button:hover, .task-question-actions button:hover { background:var(--butter-tint); }
 .task-viewer img { max-width:100%; }
 .task-artifact-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
 .task-artifact-toolbar .task-receipt { flex:1 1 180px; }
@@ -83,19 +91,19 @@
 .task-added { color:#278347; }.task-removed { color:#be453d; }
 #task-stop-button { border-radius:50%; width:34px; height:34px; padding:0; }
 #task-stop-button[hidden] { display:none; }
-@media(max-width:600px) { .task-diff { grid-template-columns:1fr; } .task-viewer { padding:12px; } .task-file-card { padding:12px; gap:8px; } }
+@media(max-width:600px) { .task-diff { grid-template-columns:1fr; } .task-viewer { --inset:12px; } .task-file-card { padding:12px; gap:8px; } }
 @media(max-width:600px) { .task-file-change-row { grid-template-columns:minmax(0,1fr) auto; gap:4px 8px; } .task-file-change-actions { grid-column:1/-1; } }
 @media(pointer:coarse) { .task-file-change-actions .task-button { min-height:44px; } }
 @media(prefers-color-scheme:dark) { .task-viewer { background:#24242a; color:#eee; } .task-diff section:first-child { background:#352527; } .task-diff section:last-child { background:#243328; } }
 .task-user-input {
     margin: 12px 0;
-    padding: 12px 0;
-    border-block: 1px solid var(--chat-border, #d3dfe8);
+    padding: 15px; border-radius: 15px;
+    border: 1.5px solid currentColor; box-shadow: 0 3px currentColor;
     color: inherit;
     min-width: 0;
 }
 .task-question { border: 0; margin: 0 0 14px; padding: 0; min-width: 0; }
-.task-question legend { font-weight: 600; font-size: 13px; }
+.task-question legend { font-weight: 700; font-size: 14px; background:var(--butter-tint); color:var(--ink); padding:3px 9px; border-radius:8px; }
 .task-question-text { margin: 6px 0 10px; overflow-wrap: anywhere; }
 .task-question-option { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; cursor: pointer; }
 .task-question-option input { flex: 0 0 auto; margin-top: 4px; accent-color: var(--chat-accent, #3977a2); }
@@ -110,6 +118,6 @@
 }
 .task-question-other textarea:focus-visible { outline: 2px solid var(--chat-accent, #3977a2); outline-offset: 2px; }
 .task-question-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
-.task-question-actions button[type="submit"] { background: var(--chat-accent, #3977a2); color: #fff; }
+.task-question-actions button[type="submit"] { background:var(--butter-fill); color:var(--ink); }
 .task-question-actions button:disabled { opacity: .5; cursor: default; }
 .task-question-answer { margin: 6px 0; overflow-wrap: anywhere; }

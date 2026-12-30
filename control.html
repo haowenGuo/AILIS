@@ -11,9 +11,9 @@
     <div id="shell">
         <header id="header">
             <div id="header-main">
-                <img class="brand-avatar" src="./Resources/Emotes/ailis-small/wave.png" alt="" width="38" height="42">
+                <span class="butter-brand" aria-hidden="true"></span>
                 <div>
-                    <div id="eyebrow">AILIS</div>
+                    <div id="eyebrow" class="butter-name">AILIS</div>
                     <h1 id="title">控制面板</h1>
                 </div>
             </div>
@@ -21,10 +21,6 @@
                 <button id="settings-search-btn" type="button" title="搜索设置" aria-label="搜索设置">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><span>搜索设置</span><kbd>Ctrl K</kbd>
                 </button>
-                <label class="language-switch" for="ui-language">
-                    <span>语言</span>
-                    <select id="ui-language" aria-label="界面语言"></select>
-                </label>
                 <div class="pill"><strong id="app-version">v1.0.0</strong></div>
                 <div class="window-controls" role="group" aria-label="窗口控制">
                     <button id="minimize-btn" class="window-control-btn" type="button" aria-label="最小化控制面板" title="最小化">
@@ -41,11 +37,10 @@
         </header>
 
             <nav id="control-nav" role="tablist" aria-label="控制面板页面">
-                <button id="tab-model" class="is-active" type="button" role="tab" aria-selected="true" aria-controls="page-model" data-control-page-target="model"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/></svg><span>模型</span></button>
-                <button id="tab-appearance" type="button" role="tab" aria-selected="false" aria-controls="page-appearance" data-control-page-target="appearance"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>角色</span></button>
-                <button id="tab-voice" type="button" role="tab" aria-selected="false" aria-controls="page-voice" data-control-page-target="voice"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg><span>语音</span></button>
-                <button id="tab-agent" type="button" role="tab" aria-selected="false" aria-controls="page-agent" data-control-page-target="agent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15a3 3 0 0 1-3 3H9l-5 4V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3Z"/><path d="M8 8h8m-8 5h5"/></svg><span>交互</span></button>
-                <button id="tab-advanced" type="button" role="tab" aria-selected="false" aria-controls="page-advanced" data-control-page-target="advanced"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v18M12 3v18M20 3v18"/><path d="M1 8h6m2 8h6m2-10h6"/></svg><span>高级</span></button>
+                <button id="tab-model" class="is-active" type="button" role="tab" aria-selected="true" aria-controls="page-model" data-control-page-target="model"><svg viewBox="0 0 24 24" aria-hidden="true"><g id="tab-model-icon"><path d="M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5M12 12v10"/></g></svg><span>模型</span></button>
+                <button id="tab-appearance" type="button" role="tab" aria-selected="false" aria-controls="page-appearance" data-control-page-target="appearance"><svg viewBox="0 0 24 24" aria-hidden="true"><g id="tab-appearance-icon"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></g></svg><span>角色</span></button>
+                <button id="tab-voice" type="button" role="tab" aria-selected="false" aria-controls="page-voice" data-control-page-target="voice"><svg viewBox="0 0 24 24" aria-hidden="true"><g id="tab-voice-icon"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></g></svg><span>语音</span></button>
+                <button id="tab-settings" type="button" role="tab" aria-selected="false" aria-controls="page-settings" data-control-page-target="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><g id="tab-settings-icon"><path d="M4 3v18M12 3v18M20 3v18"/><path d="M1 8h6m2 8h6m2-10h6"/></g></svg><span>设置</span></button>
             </nav>
 
         <dialog id="settings-search" aria-label="搜索设置">
@@ -63,7 +58,7 @@
         <main id="content">
             <div id="control-pages">
                 <section class="control-page" id="page-appearance" data-control-page="appearance" role="tabpanel" aria-labelledby="tab-appearance">
-                    <div class="page-intro"><h2>人物外观</h2><p>让 AILIS 以你喜欢的样子陪伴在桌面上。</p></div>
+                    <div class="page-intro"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#tab-appearance-icon"/></svg>人物外观</h2><p>让 AILIS 以你喜欢的样子陪伴在桌面上。</p></div>
                     <div class="section-grid">
                 <section class="panel-section section-character" id="section-character">
                     <div class="section-head">
@@ -354,73 +349,17 @@
                     </div>
                 </section>
 
-                <section class="control-page" id="page-agent" data-control-page="agent" role="tabpanel" aria-labelledby="tab-agent">
-                    <div class="page-intro"><h2>互动与陪伴</h2><p>交流的节奏、执行的权限，由你决定。</p></div>
-                    <div class="section-grid">
-                <section class="panel-section section-permissions" id="section-agent">
-                    <div class="section-head">
-                        <div class="section-title">任务权限</div>
-                        <div class="section-copy">决定 AILIS 可以在这台电脑上做什么。</div>
-                    </div>
-                    <div class="section-body">
-                        <label class="field inline">
-                            <div>
-                                <div class="field-label">完全控制能力</div>
-                                <div class="field-help">开启后 AILIS 可以按你的指令执行命令、读写文件和调用本地工具；关闭后高风险动作会重新要求确认。</div>
-                            </div>
-                            <input id="computer-control-enabled" type="checkbox">
-                        </label>
-
-                        <label class="field">
-                            <div class="field-meta">
-                                <span class="field-label">本地安全判定</span>
-                            </div>
-                            <select id="ember-harness-mode">
-                                <option value="off">关闭</option>
-                                <option value="observe">仅观察，不拦截</option>
-                                <option value="enforce">启用拦截</option>
-                            </select>
-                            <div class="field-help">使用本地敏感词扫描检查关键执行边界，不调用大模型、不联网下载，适合低延迟运行。</div>
-                            <div class="field-help" id="ember-harness-status">当前已关闭。</div>
-                        </label>
-
-                    </div>
-                </section>
-                <section class="panel-section section-proactive-companion" id="section-proactive-companion">
-                    <div class="section-head">
-                        <div class="section-title">主动陪伴</div>
-                        <div class="section-copy">选择 AILIS 的对话节奏：按问按答、持续陪伴，或在长任务中按需反馈。</div>
-                    </div>
-                    <div class="section-body">
-                        <label class="field">
-                            <div class="field-meta">
-                                <span class="field-label">对话模式</span>
-                            </div>
-                            <select id="auto-chat-mode">
-                                <option value="off">普通对话模式：问一句答一句</option>
-                                <option value="companion">主动陪伴模式：每 20 秒基于上下文主动说话</option>
-                                <option value="cowork">工作模式：较长周期判断是否需要反馈</option>
-                            </select>
-                            <div class="field-help">主动陪伴模式不再先判断是否开口，而是直接生成承接当前对话和记忆的陪伴内容；工作模式才由模型判断是否值得反馈。</div>
-                        </label>
-
-                        <div class="field-help">主动内容会读取最近对话与长期记忆，并避开用户正在输入、AILIS 正在回复或语音仍在播放的时刻。</div>
-                    </div>
-                </section>
-                    </div>
-                </section>
-
                 <section class="control-page is-active" id="page-model" data-control-page="model" role="tabpanel" aria-labelledby="tab-model">
-                    <div class="page-intro"><h2>模型与连接</h2><p>选择连接方式。各模式分别记住配置，保存后生效。</p></div>
+                    <div class="page-intro"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#tab-model-icon"/></svg>模型与连接</h2><p>三种连接方式分别保存配置，切换时无需重新填写。</p></div>
                     <div class="section-grid">
                 <section class="panel-section section-model" id="section-model">
                     <div class="section-body model-console">
                         <div class="llm-mode-selector" role="group" aria-label="模型连接方式">
-                            <button class="ollama-mode-btn" type="button" data-llm-mode="direct" aria-pressed="false">
-                                <div class="mode-heading"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5-5 7 5 7m8-14 5 7-5 7M14 3l-4 18"/></svg><strong>直连模型 API</strong></div><span>使用自己的服务商和 API Key</span>
-                            </button>
                             <button class="ollama-mode-btn" type="button" data-llm-mode="server" aria-pressed="false">
                                 <div class="mode-heading"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18a4 4 0 0 1-1-7.9 7 7 0 0 1 13.5-2A5 5 0 0 1 18 18Z"/></svg><strong>AILIS 服务器</strong></div><span>免填模型 Key，由服务器转发推理</span>
+                            </button>
+                            <button class="ollama-mode-btn" type="button" data-llm-mode="direct" aria-pressed="false">
+                                <div class="mode-heading"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5-5 7 5 7m8-14 5 7-5 7M14 3l-4 18"/></svg><strong>直连模型 API</strong></div><span>使用自己的服务商和 API Key</span>
                             </button>
                             <button class="ollama-mode-btn" type="button" data-llm-mode="local" aria-pressed="false">
                                 <div class="mode-heading"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="13" rx="2"/><path d="M12 16v5m-5 0h10"/></svg><strong>本地部署</strong></div><span>通过 Ollama 使用或安装本地模型</span>
@@ -702,69 +641,11 @@
                     </div>
                     </details>
                 </section>
-
-                <section class="panel-section section-email" id="section-email">
-                    <details class="advanced-section" id="email-settings">
-                    <summary>可选：工具邮箱账号</summary>
-                    <div class="section-body">
-                        <div class="split-2">
-                            <label class="field">
-                                <div class="field-meta">
-                                    <span class="field-label">QQ 邮箱</span>
-                                </div>
-                                <input id="email-qq-account" type="text" autocomplete="off" placeholder="name@qq.com">
-                            </label>
-                            <label class="field">
-                                <div class="field-meta">
-                                    <span class="field-label">授权码</span>
-                                    <button id="clear-email-qq-secret-btn" class="ghost-btn" type="button">清除</button>
-                                </div>
-                                <input id="email-qq-secret" type="password" autocomplete="off" placeholder="留空表示保留已保存授权码">
-                                <div class="field-help" id="email-qq-state">未配置</div>
-                            </label>
-                        </div>
-
-                        <div class="split-2">
-                            <label class="field">
-                                <div class="field-meta">
-                                    <span class="field-label">Gmail</span>
-                                </div>
-                                <input id="email-gmail-account" type="text" autocomplete="off" placeholder="name@gmail.com">
-                            </label>
-                            <label class="field">
-                                <div class="field-meta">
-                                    <span class="field-label">App Password / Token</span>
-                                    <button id="clear-email-gmail-secret-btn" class="ghost-btn" type="button">清除</button>
-                                </div>
-                                <input id="email-gmail-secret" type="password" autocomplete="off" placeholder="留空表示保留已保存密钥">
-                                <div class="field-help" id="email-gmail-state">未配置</div>
-                            </label>
-                        </div>
-
-                        <div class="split-2">
-                            <label class="field">
-                                <div class="field-meta">
-                                    <span class="field-label">Outlook</span>
-                                </div>
-                                <input id="email-outlook-account" type="text" autocomplete="off" placeholder="name@outlook.com">
-                            </label>
-                            <label class="field">
-                                <div class="field-meta">
-                                    <span class="field-label">App Password / Token</span>
-                                    <button id="clear-email-outlook-secret-btn" class="ghost-btn" type="button">清除</button>
-                                </div>
-                                <input id="email-outlook-secret" type="password" autocomplete="off" placeholder="留空表示保留已保存密钥">
-                                <div class="field-help" id="email-outlook-state">未配置</div>
-                            </label>
-                        </div>
-                    </div>
-                    </details>
-                </section>
                     </div>
                 </section>
 
                 <section class="control-page" id="page-voice" data-control-page="voice" role="tabpanel" aria-labelledby="tab-voice">
-                    <div class="page-intro"><h2>声音与聆听</h2><p>选择她的声音，也让她听见你。</p></div>
+                    <div class="page-intro"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#tab-voice-icon"/></svg>声音与聆听</h2><p>选择她的声音，也让她听见你。</p></div>
                     <div class="section-grid">
                 <section class="panel-section section-speech" id="section-voice">
                     <div class="section-head">
@@ -772,20 +653,20 @@
                         <div class="section-copy">选择 AILIS 如何说话。</div>
                     </div>
                     <div class="section-body">
-                        <label class="field">
+                        <div class="field mode-field">
                             <div class="field-meta">
-                                <span class="field-label">语音输出模式</span>
+                                <span class="field-label" id="speech-choice-label">语音输出模式</span>
                             </div>
-                            <select id="speech-mode"></select>
-                        </label>
+                            <select id="speech-mode" aria-labelledby="speech-choice-label"></select>
+                        </div>
 
                         <div id="hosted-tts-settings" hidden>
-                            <p class="field-help">普通语音使用在线合成，无需 Key 或本地模型。需要联网，仅发送待朗读的文本。</p>
+                            <p class="field-help">仅将待朗读的文字发送到语音服务。</p>
                             <details class="advanced-section">
                                 <summary>语音服务地址（可选）</summary>
                                 <label class="field">
                                     <span class="field-label">语音服务地址</span>
-                                    <input id="hosted-tts-base-url" type="url" autocomplete="off" placeholder="https://101.133.239.56">
+                                    <input id="hosted-tts-base-url" type="url" autocomplete="off" placeholder="留空使用默认服务">
                                     <span class="field-help">默认使用 AILIS 网页语音服务；自建服务可修改此地址。</span>
                                 </label>
                             </details>
@@ -946,86 +827,70 @@
                         <div class="section-copy">选择麦克风和语音识别方式。</div>
                     </div>
                     <div class="section-body">
-                        <label class="field">
+                        <div class="field">
                             <div class="field-meta">
-                                <span class="field-label">默认麦克风</span>
-                                <button id="refresh-mics-btn" class="ghost-btn" type="button">刷新设备</button>
+                                <label for="preferred-mic" class="field-label">默认麦克风</label>
+                                <div class="field-actions">
+                                    <button id="refresh-mics-btn" class="ghost-btn" type="button">刷新设备</button>
+                                </div>
                             </div>
                             <select id="preferred-mic"></select>
                             <div class="field-help" id="mic-help">会优先使用这里指定的输入设备。</div>
-                        </label>
-                        <label class="field">
-                            <div class="field-meta"><span class="field-label">语音识别模式</span></div>
-                            <select id="recognition-mode"></select>
-                            <div class="field-help">自动 ASR 仅在听到选中的唤醒词后识别并发送；其他模式不启用唤醒检测。</div>
-                        </label>
-                        <div class="field">
+                        </div>
+                        <div class="field mode-field">
+                            <div class="field-meta"><span class="field-label" id="recognition-choice-label">语音识别模式</span></div>
+                            <select id="recognition-mode" aria-labelledby="recognition-choice-label"></select>
+                        </div>
+                        <div class="field" id="wake-word-settings">
                             <div class="field-meta"><span class="field-label">自动 ASR 唤醒词</span></div>
                             <div id="wake-words"></div>
-                            <div class="field-help">仅自动 ASR 生效，修改后保存。艾莉丝也用于“你好艾莉丝／嘿艾莉丝”。帮我及亲昵称呼更容易被背景对话触发。</div>
+                            <div class="field-help">只在听到所选唤醒词后发送。选择“艾莉丝”也能识别“你好艾莉丝”。</div>
                         </div>
                     </div>
                 </section>
                     </div>
                 </section>
 
-                <section class="control-page" id="page-advanced" data-control-page="advanced" role="tabpanel" aria-labelledby="tab-advanced">
-                    <div class="page-intro"><h2>维护与诊断</h2><p>按需检查运行状态、管理组件和本地数据。</p></div>
+                <section class="control-page" id="page-settings" data-control-page="settings" role="tabpanel" aria-labelledby="tab-settings">
+                    <div class="page-intro"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#tab-settings-icon"/></svg>设置</h2></div>
                     <div class="section-grid">
-                <section class="panel-section advanced-panel section-runtime" id="section-advanced">
-                    <div class="field">
-                        <div class="field-meta">
-                            <span class="field-label">Agent 分析台</span>
-                            <button id="open-agent-lab-btn" class="ghost-btn" type="button">打开独立分析台</button>
-                        </div>
-                    </div>
-                    <details class="advanced-section" id="runtime-components-panel">
-                        <summary>可选运行时组件</summary>
-                        <div class="section-body">
-                            <div class="field-help">Python、CosyVoice3、ASR、Web/Search 的安装与验证。</div>
-                            <div class="field-actions">
-                                <button id="runtime-components-refresh-btn" class="ghost-btn" type="button">检查</button>
-                                <button id="runtime-components-install-btn" class="primary-btn" type="button">安装已选组件</button>
-                            </div>
-                            <div id="runtime-components-status" class="runtime-diagnostics">运行时组件状态读取中...</div>
-                            <div class="field-help" id="runtime-components-plan"></div>
-                            <pre class="runtime-log" id="runtime-components-log" hidden></pre>
-                        </div>
-                    </details>
-                    <details class="advanced-section">
-                        <summary>运行状态与数据目录</summary>
-                        <div class="section-body">
-                            <label class="field">
-                                <div class="field-meta">
-                                    <span class="field-label">AILIS 状态目录</span>
-                                    <span class="field-actions">
-                                        <button id="choose-ailis-state-dir-btn" class="ghost-btn" type="button">选择目录</button>
-                                        <button id="reset-ailis-state-dir-btn" class="ghost-btn" type="button">使用默认</button>
-                                    </span>
-                                </div>
-                                <input id="ailis-state-dir" type="text" autocomplete="off" placeholder="留空使用软件根目录下的 .ailis-state">
-                                <div class="field-help" id="ailis-state-dir-help">默认目录读取中...</div>
+                        <section class="panel-section settings-general" id="section-agent">
+                            <label class="field settings-row">
+                                <span class="field-label">界面语言</span>
+                                <select id="ui-language" aria-label="界面语言"></select>
                             </label>
-
-                            <div class="field">
-                                <div class="field-meta">
-                                    <span class="field-label">运行状态</span>
-                                </div>
-                                <div class="field-help" id="agent-runtime-status-text">状态读取中...</div>
-                                <div class="field-help" id="agent-runtime-detail-text"></div>
+                            <label class="field inline settings-row">
+                                <span>
+                                    <span class="field-label">完全访问</span>
+                                    <span class="field-help">与聊天窗共用任务权限。开启后可自动执行命令、读写工作区外的文件。</span>
+                                </span>
+                                <input id="computer-control-enabled" type="checkbox">
+                            </label>
+                        </section>
+                <section class="panel-section section-proactive-companion" id="section-proactive-companion">
+                    <div class="section-head">
+                        <div class="section-title">主动陪伴</div>
+                        <div class="section-copy">选择 AILIS 的对话节奏：按问按答、持续陪伴，或在长任务中按需反馈。</div>
+                    </div>
+                    <div class="section-body">
+                        <label class="field">
+                            <div class="field-meta">
+                                <span class="field-label">对话模式</span>
                             </div>
+                            <select id="auto-chat-mode">
+                                <option value="off">普通对话模式：问一句答一句</option>
+                                <option value="companion">主动陪伴模式：每 20 秒基于上下文主动说话</option>
+                                <option value="cowork">工作模式：较长周期判断是否需要反馈</option>
+                            </select>
+                            <div class="field-help">主动陪伴模式不再先判断是否开口，而是直接生成承接当前对话和记忆的陪伴内容；工作模式才由模型判断是否值得反馈。</div>
+                        </label>
 
-                            <div class="field">
-                                <div class="field-meta">
-                                    <span class="field-label">工具状态</span>
-                                </div>
-                                <div class="field-help" id="package-state-text">运行环境读取中...</div>
-                                <div class="field-help" id="user-data-path"></div>
-                            </div>
-                        </div>
-                    </details>
-                    <details class="advanced-section">
-                        <summary>记忆数据管理</summary>
+                        <div class="field-help">主动内容会读取最近对话与长期记忆，并避开用户正在输入、AILIS 正在回复或语音仍在播放的时刻。</div>
+                    </div>
+                </section>
+                        <section class="panel-section settings-group" id="section-advanced">
+                            <details class="advanced-section" id="memory-settings">
+                                <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14"/></svg>记忆管理</summary>
                         <div class="section-body">
                             <div class="field">
                                 <div class="field-meta">
@@ -1042,9 +907,21 @@
                             </div>
                         </div>
                     </details>
-                    <details class="advanced-section">
-                        <summary>运行时资产管理</summary>
+                            <details class="advanced-section" id="storage-settings">
+                                <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13 6 5h12l3 8M3 13h18v6H3zM6 16h1m3 0h1"/></svg>存储管理</summary>
                         <div class="section-body">
+                            <label class="field">
+                                <div class="field-meta">
+                                    <span class="field-label">AILIS 状态目录</span>
+                                    <span class="field-actions">
+                                        <button id="choose-ailis-state-dir-btn" class="ghost-btn" type="button">选择目录</button>
+                                        <button id="reset-ailis-state-dir-btn" class="ghost-btn" type="button">使用默认</button>
+                                    </span>
+                                </div>
+                                <input id="ailis-state-dir" type="text" autocomplete="off" placeholder="留空使用软件根目录下的 .ailis-state">
+                                <div class="field-help" id="ailis-state-dir-help">默认目录读取中...</div>
+                            </label>
+
                             <div class="field local-voice-runtime-panel">
                                 <div class="runtime-header">
                                     <div>
@@ -1062,7 +939,118 @@
                             </div>
                         </div>
                     </details>
-                </section>
+                        </section>
+                        <section class="panel-section settings-group" id="section-email">
+                            <details class="advanced-section" id="extension-settings">
+                                <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h5a3 3 0 1 1 6 0h5v6a3 3 0 1 0 0 6v4h-6a3 3 0 1 0-6 0H4v-6a3 3 0 1 0 0-6Z"/></svg>扩展功能</summary>
+                                <div class="section-body">
+                                    <label class="field">
+                                        <div class="field-meta">
+                                            <span class="field-label">本地安全判定</span>
+                                        </div>
+                                        <select id="ember-harness-mode">
+                                            <option value="off">不启用</option>
+                                            <option value="observe">仅观察，不拦截</option>
+                                            <option value="enforce">启用拦截</option>
+                                        </select>
+                                        <div class="field-help">使用本地词表检查输入、工具结果和回复，无需联网。</div>
+                                        <div class="field-help" id="ember-harness-status">当前已关闭。</div>
+                                    </label>
+                                    <details class="advanced-section" id="email-settings">
+                                        <summary>邮箱账号</summary>
+                                        <div class="section-body">
+                                            <div class="split-2">
+                                                <label class="field">
+                                                    <div class="field-meta">
+                                                        <span class="field-label">QQ 邮箱</span>
+                                                    </div>
+                                                    <input id="email-qq-account" type="text" autocomplete="off" placeholder="name@qq.com">
+                                                </label>
+                                                <label class="field">
+                                                    <div class="field-meta">
+                                                        <span class="field-label">授权码</span>
+                                                        <button id="clear-email-qq-secret-btn" class="ghost-btn" type="button">清除</button>
+                                                    </div>
+                                                    <input id="email-qq-secret" type="password" autocomplete="off" placeholder="留空表示保留已保存授权码">
+                                                    <div class="field-help" id="email-qq-state">未配置</div>
+                                                </label>
+                                            </div>
+
+                                            <div class="split-2">
+                                                <label class="field">
+                                                    <div class="field-meta">
+                                                        <span class="field-label">Gmail</span>
+                                                    </div>
+                                                    <input id="email-gmail-account" type="text" autocomplete="off" placeholder="name@gmail.com">
+                                                </label>
+                                                <label class="field">
+                                                    <div class="field-meta">
+                                                        <span class="field-label">App Password / Token</span>
+                                                        <button id="clear-email-gmail-secret-btn" class="ghost-btn" type="button">清除</button>
+                                                    </div>
+                                                    <input id="email-gmail-secret" type="password" autocomplete="off" placeholder="留空表示保留已保存密钥">
+                                                    <div class="field-help" id="email-gmail-state">未配置</div>
+                                                </label>
+                                            </div>
+
+                                            <div class="split-2">
+                                                <label class="field">
+                                                    <div class="field-meta">
+                                                        <span class="field-label">Outlook</span>
+                                                    </div>
+                                                    <input id="email-outlook-account" type="text" autocomplete="off" placeholder="name@outlook.com">
+                                                </label>
+                                                <label class="field">
+                                                    <div class="field-meta">
+                                                        <span class="field-label">App Password / Token</span>
+                                                        <button id="clear-email-outlook-secret-btn" class="ghost-btn" type="button">清除</button>
+                                                    </div>
+                                                    <input id="email-outlook-secret" type="password" autocomplete="off" placeholder="留空表示保留已保存密钥">
+                                                    <div class="field-help" id="email-outlook-state">未配置</div>
+                                                </label>
+                                            </div>
+                                        </div>
+                                    </details>
+                                </div>
+                            </details>
+                            <details class="advanced-section" id="developer-settings">
+                                <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>开发者工具</summary>
+                                <div class="section-body">
+                            <div class="field">
+                                <div class="field-meta">
+                                    <span class="field-label">运行状态</span>
+                                </div>
+                                <div class="field-help" id="agent-runtime-status-text">状态读取中...</div>
+                                <div class="field-help" id="agent-runtime-detail-text"></div>
+                            </div>
+
+                            <div class="field">
+                                <div class="field-meta">
+                                    <span class="field-label">工具状态</span>
+                                </div>
+                                <div class="field-help" id="package-state-text">运行环境读取中...</div>
+                                <div class="field-help" id="user-data-path"></div>
+                            </div>
+                                    <div class="settings-row">
+                                        <span class="field-label">Agent 分析台</span>
+                                        <button id="open-agent-lab-btn" class="ghost-btn" type="button">打开独立分析台</button>
+                                    </div>
+                    <details class="advanced-section" id="runtime-components-panel">
+                        <summary>可选运行时组件</summary>
+                        <div class="section-body">
+                            <div class="field-help">Python、CosyVoice3、ASR、Web/Search 的安装与验证。</div>
+                            <div class="field-actions">
+                                <button id="runtime-components-refresh-btn" class="ghost-btn" type="button">检查</button>
+                                <button id="runtime-components-install-btn" class="primary-btn" type="button">安装已选组件</button>
+                            </div>
+                            <div id="runtime-components-status" class="runtime-diagnostics">运行时组件状态读取中...</div>
+                            <div class="field-help" id="runtime-components-plan"></div>
+                            <pre class="runtime-log" id="runtime-components-log" hidden></pre>
+                        </div>
+                    </details>
+                                </div>
+                            </details>
+                        </section>
                     </div>
                 </section>
 

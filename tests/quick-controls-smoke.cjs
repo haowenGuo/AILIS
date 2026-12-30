@@ -17,7 +17,7 @@ app.whenReady().then(async () => {
         const b=popupBounds(point,workArea);
         assert.ok(b.x>=workArea.x && b.y>=workArea.y && b.x+b.width<=0 && b.y+b.height<=1080,'clamp negative-coordinate display');
     }
-    assert.deepEqual(popupBounds({x:999,y:999},{x:0,y:0,width:280,height:360}),{x:0,y:0,width:280,height:360});
+    assert.deepEqual(popupBounds({x:999,y:999},{x:0,y:0,width:280,height:300}),{x:0,y:0,width:280,height:300});
     const screen = new EventEmitter();
     screen.getCursorScreenPoint=()=>({x:400,y:400});
     screen.getDisplayNearestPoint=()=>({workArea:{x:0,y:0,width:1920,height:1080}});
@@ -50,15 +50,15 @@ app.whenReady().then(async () => {
     await popup.show();await wait(200);
     const evaluate=fn=>window.webContents.executeJavaScript(`(${fn})()`);
     assert.equal(shown,1);
-    assert.equal(await evaluate(()=>document.querySelector('.voice-option[aria-pressed="true"]').dataset.value),'hosted');
+    assert.equal(await evaluate(()=>document.getElementById('quick-speech').value),'hosted');
     assert.ok(await evaluate(()=>document.getElementById('quick-panel').scrollHeight<=document.getElementById('quick-panel').clientHeight+1),'popup fits');
     fs.writeFileSync(path.join(temp,'quick-controls.png'),(await window.webContents.capturePage()).toPNG());
-    await evaluate(()=>document.querySelector('.voice-option[data-value="off"]').click());await wait(60);
+    await evaluate(()=>{const e=document.getElementById('quick-speech');e.value='off';e.dispatchEvent(new Event('change'))});await wait(60);
     assert.equal(state.speech.value,'off');
     failNext=true;
-    await evaluate(()=>document.querySelector('.voice-option[data-value="server"]').click());await wait(60);
+    await evaluate(()=>{const e=document.getElementById('quick-speech');e.value='server';e.dispatchEvent(new Event('change'))});await wait(60);
     assert.equal(state.speech.value,'off');
-    assert.ok(await evaluate(()=>document.getElementById('quick-status').textContent.includes('synthetic_save_error')&&document.querySelector('.voice-option[aria-pressed="true"]').dataset.value==='off'),'failed save retains selection and reason');
+    assert.ok(await evaluate(()=>document.getElementById('quick-status').textContent.includes('synthetic_save_error')&&document.getElementById('quick-speech').value==='off'),'failed save retains selection and reason');
     await evaluate(()=>{const e=document.getElementById('quick-scale');e.value='0.7';e.dispatchEvent(new Event('change'))});await wait(50);
     assert.equal(state.scale.value,.7);
     for(const lang of ['en','ja','ko','zh-CN']) {

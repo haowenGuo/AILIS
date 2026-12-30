@@ -30,7 +30,13 @@ function fixture() {
             callback.searchParams.set('state',params.get('state'));
             if (params.get('client_id') === 'dynamic_agent_client') callback.searchParams.set('client_id','issued');
             if (f.reject) callback.searchParams.set('error','access_denied');
-            await fetch(callback);
+            const receipt = await fetch(callback);
+            assert.equal(receipt.status, f.reject ? 400 : 200);
+            assert.match(receipt.headers.get('content-type'), /^text\/html/);
+            assert.match(receipt.headers.get('content-security-policy'), /default-src 'none'/);
+            const page = await receipt.text();
+            assert.match(page, /返回 AILIS/);
+            assert.ok(!page.includes(params.get('state')) && !page.includes('fake') && !page.includes('<script'));
         },
         request: async (url, init) => {
             assert.equal(init.redirect,'error');

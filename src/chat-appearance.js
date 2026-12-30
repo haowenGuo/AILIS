@@ -1,6 +1,6 @@
 // Chat-only appearance: do not broadcast renderer preferences to the avatar/runtime.
 export const CHAT_BACKGROUND_KEY = 'ailis.chat.background.v1';
-export const DEFAULT_CHAT_BACKGROUND = '#edf5fc';
+export const DEFAULT_CHAT_BACKGROUND = '#ffffff';
 
 export function normalizeChatColor(value) {
     return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
@@ -26,9 +26,9 @@ export function chatPalette(value) {
     return {
         '--paper': paper,
         '--surface': light ? '#ffffff' : '#202830',
-        '--text-main': readable(light ? '#263747' : '#eef5fc'),
-        '--text-muted': readable(light ? '#627687' : '#b7c8d8'),
-        '--accent': light ? '#356b96' : '#a8d7fa',
+        '--text-main': readable(light ? '#101931' : '#eef5fc'),
+        '--text-muted': readable(light ? '#525b71' : '#b7c8d8'),
+        '--accent': light ? '#244990' : '#a8d7fa',
         '--chat-color-scheme': light ? 'light' : 'dark'
     };
 }

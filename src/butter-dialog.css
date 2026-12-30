@@ -1,0 +1,47 @@
+dialog.butter-dialog {
+    box-sizing: border-box; padding: 0; margin: auto; color-scheme: light;
+    width: min(432px, calc(100vw - 28px)); max-width: none; max-height: calc(100dvh - 32px);
+    color: var(--ink); background: #fffef9; border: 2px solid var(--ink);
+    border-radius: 22px; box-shadow: 0 4px var(--ink), 0 14px 40px #10193129;
+    font: 500 15px/1.56 "AILIS Panel Round", var(--round); text-align: left;
+    overflow: auto; overflow-wrap: anywhere; -webkit-app-region: no-drag;
+}
+.butter-dialog[open] { display: flex; flex-direction: column; }
+.butter-dialog::backdrop { background: #10193152; }
+.butter-dialog .butter-heading {
+    display: flex; align-items: center; gap: 10px; flex: none;
+    padding: 10px 15px; background: var(--butter-fill); border-bottom: 2px solid var(--ink);
+}
+.butter-heading .butter-brand { width: 42px; }
+.butter-heading .butter-name { font: 800 18px/1.2 var(--round); letter-spacing: -.4px; }
+.butter-dialog button {
+    background: white; font: inherit; font-weight: 700; color: var(--ink);
+    cursor: pointer; min-width: 0; height: auto; border: 1.7px solid var(--ink);
+    border-radius: 12px; padding: 8px 15px; box-shadow: var(--press);
+    -webkit-app-region: no-drag; white-space: normal; line-height: 1.36;
+}
+.butter-dialog .butter-close {
+    flex: none; margin-left: auto; width: 32px; height: 32px; padding: 0;
+    background: transparent; border: none; box-shadow: none; font: 24px/1 sans-serif;
+}
+.butter-dialog .butter-copy { padding: 20px 23px 8px; overflow: auto; user-select: text; min-height: 48px; }
+.butter-copy h2 { margin: 0; font: 700 20px/1.45 "AILIS Panel Round",var(--round); }
+.butter-copy p { margin: 9px 0 0; color: #495066; white-space: pre-wrap; font: inherit; }
+.butter-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px 10px; padding: 12px 22px 24px; flex: none; }
+.butter-actions:has(button:nth-child(3)) { display: grid; grid-template-columns: 1fr 1fr; }
+.butter-actions:has(button:nth-child(3):last-child) button:first-child { grid-column: 1 / -1; }
+.butter-dialog .is-primary { background: var(--butter-fill); }
+.butter-dialog .is-danger { color: #a72139; border-color: #a72139; background: #ffebee; box-shadow: 0 3px #a72139; }
+.butter-dialog button:hover { background: #fff1b5; }
+.butter-dialog .is-danger:hover { background: #ffd8de; }
+.butter-dialog button:active { transform: translateY(2px); box-shadow: none; }
+.butter-dialog button:focus-visible { outline: 3px solid #5d64be; outline-offset: 3px; }
+body.butter-host { margin: 0; overflow: hidden; }
+.butter-host .butter-heading { -webkit-app-region: drag; }
+.butter-host .butter-dialog { box-shadow: 0 4px var(--ink), 0 5px 12px #1019311c; }
+.butter-host .butter-dialog::backdrop { background: transparent; }
+@media (max-height: 300px) {
+    .butter-dialog .butter-heading { padding-block: 4px; }
+    .butter-dialog .butter-copy { padding-block: 8px; }
+    .butter-actions { padding-block: 6px 14px; }
+}

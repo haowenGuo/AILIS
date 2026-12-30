@@ -1,3 +1,4 @@
+import { confirmButter } from './butter-dialog.js';
 import { CONFIG } from './config.js';
 import { createDesktopSpeechRecognitionService } from './desktop-speech-recognition.js';
 import {
@@ -854,9 +855,10 @@ window.addEventListener('DOMContentLoaded', () => {
             setTransientStatus(t('当前正在处理，稍后再清空'));
             return;
         }
-        if (!window.confirm(t('清空当前对话窗口？长期记忆不会被删除。'))) {
+        if (!await confirmButter(t('清空当前对话窗口？长期记忆不会被删除。'), '清空对话', { danger: true })) {
             return;
         }
+        if (isBusy || isRecording || isTranscribing || isCapturingVision) return;
         pendingVisionAttachments = [];
         pendingFileAttachments = [];
         renderVisionPreview();

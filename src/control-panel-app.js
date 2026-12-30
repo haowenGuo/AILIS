@@ -1,3 +1,5 @@
+import { confirmButter } from './butter-dialog.js';
+import { installModeChoices } from './control-mode-choices.js';
 import {
     UI_LANGUAGE_NATIVE_LABELS,
     applyI18n,
@@ -267,7 +269,7 @@ const elements = {
     runtimeAssetsSummary: document.getElementById('runtime-assets-summary')
 };
 
-const CONTROL_PAGE_ORDER = Object.freeze(['model', 'appearance', 'voice', 'agent', 'advanced']);
+const CONTROL_PAGE_ORDER = Object.freeze(['model', 'appearance', 'voice', 'settings']);
 const CONTROL_PAGE_DEFAULT = CONTROL_PAGE_ORDER[0];
 const AUTO_CHAT_MODE_SETTINGS = Object.freeze({
     off: {
@@ -304,6 +306,7 @@ function getAutoChatModeSettings(mode) {
 
 function normalizeControlPageId(value) {
     const pageId = String(value || '').replace(/^#/, '').replace(/^page-/, '').trim();
+    if (pageId === 'agent' || pageId === 'advanced') return 'settings';
     return CONTROL_PAGE_ORDER.includes(pageId) ? pageId : CONTROL_PAGE_DEFAULT;
 }
 
@@ -718,6 +721,7 @@ const FPS_LIMIT_OPTIONS = [24, 30, 45, 60];
 const BUBBLE_PREVIEW_BASE_WIDTH = 158;
 const BUBBLE_PREVIEW_BASE_HEIGHT = 58;
 
+const modeChoices = new Map();
 let currentPreferences = null;
 let formBaseline = null;
 let panelState = null;
@@ -1102,9 +1106,8 @@ async function installSelectedRuntimeComponents() {
     const confirmItems = (pending.length ? pending : selected)
         .map((component) => `- ${component.title}${component.estimatedUnpackedSize ? `（${component.estimatedUnpackedSize}）` : ''}`)
         .join('\n');
-    const confirmed = window.confirm(
-        `将安装或导入以下可选运行时：\n\n${confirmItems}\n\n缺少离线包时，语音组件可能需要联网下载；Web/Search 需要 runtime pack。继续吗？`
-    );
+    const confirmed = await confirmButter(
+        `将安装或导入以下可选运行时：\n\n${confirmItems}\n\n缺少离线包时，语音组件可能需要联网下载；Web/Search 需要 runtime pack。继续吗？`, '开始安装');
     if (!confirmed) {
         return;
     }
@@ -1268,9 +1271,8 @@ async function deleteRuntimeAsset(asset = {}) {
         setStatus('当前环境不支持删除运行时资产。');
         return;
     }
-    const confirmed = window.confirm(
-        `将删除运行时资产：${asset.label || asset.id}\n\n路径：${asset.path}\n体积：${formatBytesCompact(asset.bytes) || '0B'}\n风险：${getRuntimeAssetRiskLabel(asset.risk)}\n\n删除后相关能力需要重新安装或重新指定路径。继续吗？`
-    );
+    const confirmed = await confirmButter(
+        `将删除运行时资产：${asset.label || asset.id}\n\n路径：${asset.path}\n体积：${formatBytesCompact(asset.bytes) || '0B'}\n风险：${getRuntimeAssetRiskLabel(asset.risk)}\n\n删除后相关能力需要重新安装或重新指定路径。继续吗？`, '删除资产', { danger: true });
     if (!confirmed) {
         return;
     }
@@ -1297,9 +1299,8 @@ async function migrateRuntimeAsset(assetId) {
             return;
         }
         const plan = selection.plan || {};
-        const confirmed = window.confirm(
-            `将迁移运行时资产：${assetId}\n\n从：${plan.sourcePath || ''}\n到：${plan.targetPath || selection.targetRoot}\n\n迁移期间请不要使用相关本地运行时。继续吗？`
-        );
+        const confirmed = await confirmButter(
+            `将迁移运行时资产：${assetId}\n\n从：${plan.sourcePath || ''}\n到：${plan.targetPath || selection.targetRoot}\n\n迁移期间请不要使用相关本地运行时。继续吗？`, '迁移资产');
         if (!confirmed) {
             return;
         }
@@ -4491,15 +4492,14 @@ async function deploySelectedOllamaModel() {
         return;
     }
     if (steps.length) {
-        const confirmed = window.confirm(
+        const confirmed = await confirmButter(
             `AILIS 将自动配置 Ollama 并准备模型 ${modelId}。\n\n` +
             `可能包含：${steps.map((step) => step.title).join('；')}。\n\n` +
             (localModelPath
                 ? '本地模型导入会写入 Ollama 模型仓库，可能占用较多磁盘空间。继续吗？'
                 : effectiveMode === 'online'
                     ? '这会从 Ollama 官方库下载选中的模型。继续吗？'
-                    : '这只会检查并启用本机已有模型；如果模型缺失，请切换到“在线搜索下载”。继续吗？')
-        );
+                    : '这只会检查并启用本机已有模型；如果模型缺失，请切换到“在线搜索下载”。继续吗？'), '部署模型');
         if (!confirmed) {
             return;
         }
@@ -5028,12 +5028,11 @@ async function deploySelectedVllmModel({ mode = 'auto' } = {}) {
         return;
     }
     if (steps.length) {
-        const confirmed = window.confirm(
+        const confirmed = await confirmButter(
             `AILIS 将自动配置 vLLM 环境并部署 ${servedModelName}。\n\n` +
             `可能包含：${steps.map((step) => step.title).join('；')}。\n\n` +
             `${steps.map((step) => `- ${step.title}：${step.description || '自动处理'}`).join('\n')}\n\n` +
-            '这可能需要较长时间、较大下载量和 GPU 环境。继续吗？'
-        );
+            '这可能需要较长时间、较大下载量和 GPU 环境。继续吗？', '部署模型');
         if (!confirmed) {
             return;
         }
@@ -5398,6 +5397,7 @@ async function runOllamaRuntimeCheck() {
 }
 
 function syncSpeechModeFields() {
+    for (const [field, sync] of modeChoices) sync(currentPreferences?.[field]);
     const mode = elements.speechMode.value;
     document.getElementById('hosted-tts-settings').hidden = mode !== 'hosted';
     document.getElementById('elevenlabs-settings').hidden = mode !== 'server';
@@ -6246,9 +6246,8 @@ async function bootstrapVoiceRuntime() {
     const installSteps = requiredSteps.length ? requiredSteps : [];
     const needsNetwork = installSteps.some((step) => step.requiresNetwork);
     if (needsNetwork) {
-        const confirmed = window.confirm(
-            `本地语音播放需要联网下载 TTS 必需组件，体积可能较大。\n\n${installSteps.map((step) => `- ${step.title}${step.estimatedSize ? `：${step.estimatedSize}` : ''}`).join('\n')}\n\nASR 是可选能力，本次不会默认安装。\n\n继续安装并在完成后启用 CosyVoice3 吗？`
-        );
+        const confirmed = await confirmButter(
+            `本地语音播放需要联网下载 TTS 必需组件，体积可能较大。\n\n${installSteps.map((step) => `- ${step.title}${step.estimatedSize ? `：${step.estimatedSize}` : ''}`).join('\n')}\n\nASR 是可选能力，本次不会默认安装。\n\n继续安装并在完成后启用 CosyVoice3 吗？`, '下载组件');
         if (!confirmed) {
             return;
         }
@@ -6672,9 +6671,8 @@ async function clearMemoryStore() {
         setStatus('当前环境不支持清空人格记忆。');
         return;
     }
-    const confirmed = window.confirm(
-        '确认清空 AILIS 长期记忆吗？\n\n将重置记忆块、近期事件、daily notes、反思记录和好感度；已保存的密钥条目会保留。'
-    );
+    const confirmed = await confirmButter(
+        '确认清空 AILIS 长期记忆吗？\n\n将重置记忆块、近期事件、daily notes、反思记录和好感度；已保存的密钥条目会保留。', '清空记忆', { danger: true });
     if (!confirmed) {
         return;
     }
@@ -6797,7 +6795,7 @@ async function restoreDefaults() {
         return;
     }
 
-    const confirmed = window.confirm(t('恢复默认后会覆盖当前面板中的设置，继续吗？'));
+    const confirmed = await confirmButter(t('恢复默认后会覆盖当前面板中的设置，继续吗？'), '恢复默认', { danger: true });
     if (!confirmed) {
         return;
     }
@@ -6845,6 +6843,10 @@ async function initialize() {
         fillScaleOptions(panelState.options?.petScaleOptions || []);
         fillSpeechModeOptions(panelState.options?.speechModeOptions || []);
         fillRecognitionModeOptions(panelState.options?.recognitionModeOptions || ['fast-vad', 'auto-vad', 'continuous', 'manual']);
+        for (const field of ['speechMode', 'recognitionMode']) {
+            const sync = installModeChoices(elements[field]);
+            if (sync) modeChoices.set(field, sync);
+        }
         fillConversationModeOptions(['assistant']);
         fillLlmProviderOptions(panelState.options?.llmProviderOptions || ['openai-compatible']);
         fillVisionLlmProviderOptions(panelState.options?.llmProviderOptions || ['openai-compatible']);

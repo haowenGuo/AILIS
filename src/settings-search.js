@@ -34,7 +34,8 @@ export function installSettingsSearch({ navigate }) {
             document.querySelectorAll('.settings-search-target').forEach(el => el.classList.remove('settings-search-target'));
             target.classList.add('settings-search-target');
             target.scrollIntoView({ block: 'center', behavior: 'auto' });
-            const control = target.querySelector('input, select, textarea, button') || target;
+            const control = target.querySelector('.mode-choices input:checked') ||
+                target.querySelector('input, select, textarea, button') || target;
             if (!control.matches('input, select, textarea, button, summary')) control.tabIndex = -1;
             control.focus({ preventScroll: true });
             window.setTimeout(() => target.classList.remove('settings-search-target'), 2200);
@@ -53,7 +54,7 @@ export function installSettingsSearch({ navigate }) {
         const query = input.value.trim().toLocaleLowerCase();
         const words = query.split(/\s+/).filter(Boolean);
         matches = entries.filter(entry => words.every(word => `${entry.title} ${entry.heading}`.toLocaleLowerCase().includes(word)));
-        if (!query) matches = matches.filter(entry => entry.label.classList.contains('section-title'));
+        if (!query) matches = matches.filter(entry => entry.label.matches('.section-title, .settings-group > details > summary'));
         else matches.sort((a,b) => Number(b.title.toLocaleLowerCase().includes(query)) - Number(a.title.toLocaleLowerCase().includes(query)));
         results.replaceChildren(...matches.map((entry, i) => {
             const button = document.createElement('button'); button.type = 'button';

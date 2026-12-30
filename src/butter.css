@@ -1,0 +1,46 @@
+@import './butter-dialog.css';
+
+/* Local UI glyphs only. User content and unlisted characters keep the platform fallback. */
+@font-face {
+    font-family: "AILIS Panel Round";
+    src: url("./assets/ChillRoundGothic-Medium.woff2") format("woff2");
+    font-weight: 400 550;
+    font-display: swap;
+}
+@font-face {
+    font-family: "AILIS Panel Round";
+    src: url("./assets/ChillRoundGothic-Bold.woff2") format("woff2");
+    font-weight: 600 900;
+    font-display: swap;
+}
+
+/* Shared print palette and four-quadrant sticker sheet for the desktop windows. */
+:root {
+    --ink: #101931;
+    --butter: #ffdb51;
+    --butter-fill: linear-gradient(112deg, #ffcf24, #ffe26b 65%, #ffd340);
+    --butter-tint: #fff2b3;
+    --butter-line: #e3af21;
+    --press: 0 3px 0 var(--ink);
+    --sheet: url('./assets/butter-maid.png');
+    --round: "Segoe UI Variable Display", "Avenir Next", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
+    --cube: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23101931' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M12 2 2.8 7v10L12 22l9.2-5V7ZM3 7l9 5 9-5M12 12v10'/%3E%3C/svg%3E");
+    --whale: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%234769ff' d='M29 6q-4 0-6 4-4-2-8-2C7 8 2 12 2 18c0 6 7 10 14 10 3 0 6-1 8-3-3 0-6-1-8-4 4 2 9 3 12 1 2-2-1-5-2-8 3 1 5-1 5-4l-4 1Z'/%3E%3Cpath fill='white' d='M8 19c3-2 5-1 7 3l-3-1 1 3q-4-1-5-5'/%3E%3Ccircle cx='7' cy='16' r='1' fill='white'/%3E%3C/svg%3E");
+    --astra: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23655bf7' d='M12 0C10 8 8 10 0 12c8 2 10 4 12 12 2-8 4-10 12-12C16 10 14 8 12 0'/%3E%3C/svg%3E");
+    --refresh-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23101931' stroke-width='2.5' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M3 10a9 9 0 0 1 17-2m0-5v6h-6m7 5a9 9 0 0 1-17 2m0 5v-6h6'/%3E%3C/svg%3E");
+}
+.butter-brand {
+    display: block; width: 44px; aspect-ratio: 1; flex: none;
+    background: var(--sheet) left top / 200% 200% no-repeat;
+    user-select: none; pointer-events: none;
+}
+.butter-name::after {
+    content: ""; display: inline-block; width: .55em; height: .55em;
+    margin-left: .28em; vertical-align: .08em;
+    background: currentColor;
+    clip-path: polygon(50% 0,65% 35%,100% 50%,65% 65%,50% 100%,35% 65%,0 50%,35% 35%);
+}
+:is(#chat-header,#header) .window-control-btn { color: var(--ink); }
+:is(#chat-header,#header) .window-control-btn svg { width: 20px; height: 20px; stroke-width: 2.6; }
+:is(#chat-header,#header) .window-control-btn:hover:not(.is-close) { background: #ffffff85; }
+:is(#chat-header,#header) .window-control-btn.is-close:hover { color: white; }

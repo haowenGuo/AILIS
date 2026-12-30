@@ -74,7 +74,11 @@ if (process.type === 'renderer') {
             { id: 'ai-2', role: 'assistant', content: '可以，我们把事情分成小块，就不会觉得乱了。\n\n### 明天的小清单\n- **上午**：先完成最重要的一件事。\n- **下午**：集中处理邮件和零散工作。\n- **晚上**：留一点时间给自己，散散步或听首歌。\n\n你也可以把具体安排发给我，我们一起补全。' },
         ];
         await deliver({ type: 'snapshot', messages, isBusy: false });
-        await wait(150);
+        // Inline emotes load lazily, including on the first offscreen paint.
+        for (let i = 0; i < 60; i++) {
+            if (await evaluate(() => document.querySelector('.ailis-emote-sticker')?.complete)) break;
+            await wait(50);
+        }
         assert.ok(await evaluate(() => {
             const sticker = document.querySelector('.ailis-emote-sticker');
             return sticker?.complete && sticker.naturalWidth > 0 && sticker.getBoundingClientRect().height < 28;

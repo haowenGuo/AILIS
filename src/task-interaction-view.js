@@ -1,3 +1,4 @@
+import { confirmButter } from './butter-dialog.js';
 import { markdownToPlainText, setDraftMarkdown, setMarkdownContent } from './markdown-renderer.js';
 import { assistantDisplayText } from './ailis-chat-service.js';
 import { submitTaskInput } from './task-interaction-client.js';
@@ -354,7 +355,9 @@ export class TaskInteractionView {
         // host records/model input; user attachments and explicit Markdown images still render.
         if (run.error && run.error !== this.snapshot.storageError) fragment.append(node('div', 'task-error', typeof run.error === 'string' ? run.error : JSON.stringify(run.error)));
         if (run.status === 'unknown' && !run.storageError) fragment.append(button('确认旧任务已退出', async () => {
-            if (!window.confirm('请先检查并确认旧任务及其命令进程已经退出。确认只会解除会话锁定，不会重跑消息或撤销文件。')) return;
+            const sessionId = this.sessionId;
+            if (!await confirmButter('请先检查并确认旧任务及其命令进程已经退出。确认只会解除会话锁定，不会重跑消息或撤销文件。', '解除锁定')) return;
+            if (sessionId !== this.sessionId) return;
             try {
                 const result = await this.api.confirmRecovery({ sessionId: this.sessionId, expectedRunId: run.id, confirmedExited: true });
                 if (!result.ok) throw new Error(result.error); await this.refresh();

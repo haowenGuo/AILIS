@@ -1,6 +1,8 @@
 const path = require('node:path');
 
-function popupBounds(point, workArea, preferred = { width: 316, height: 496 }) {
+const popupSize = { width: 316, height: 338 };
+
+function popupBounds(point, workArea, preferred = popupSize) {
     const width = Math.min(preferred.width, workArea.width);
     const height = Math.min(preferred.height, workArea.height);
     return {
@@ -44,7 +46,7 @@ function createQuickControls({ BrowserWindow, ipcMain, screen, loadContent, getS
             const point = screen.getCursorScreenPoint();
             if (!window || window.isDestroyed()) {
                 window = new BrowserWindow({
-                    width: 316, height: 496, show: false, frame: false, transparent: true,
+                    ...popupSize, show: false, frame: false, transparent: true,
                     resizable: false, minimizable: false, maximizable: false, skipTaskbar: true,
                     alwaysOnTop: true, hasShadow: false, backgroundColor: '#00000000',
                     title: 'AILIS Quick Controls',
