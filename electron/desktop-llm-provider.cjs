@@ -1096,7 +1096,7 @@ function getResolvedSettings(settings = {}) {
     };
 }
 
-async function fetchJsonWithTimeout(url, requestOptions, timeoutMs, externalSignal = null, gpt = false) {
+async function fetchJsonWithTimeout(url, requestOptions, timeoutMs, externalSignal = null, gpt = false, inspectIncompleteText = false) {
     const trace = createProviderRequestTrace(url, requestOptions, timeoutMs);
     const controller = new AbortController();
     let abortedByExternalSignal = false;
@@ -1124,7 +1124,13 @@ async function fetchJsonWithTimeout(url, requestOptions, timeoutMs, externalSign
         }
         const data = await response.json();
         if (gpt && (data?.error || data?.status === 'failed' || data?.status === 'incomplete')) {
-            return gptRequestFailure(response, data, trace, data.status === 'incomplete' ? 'response.incomplete' : 'response.failed');
+            const failure = gptRequestFailure(response, data, trace, data.status === 'incomplete' ? 'response.incomplete' : 'response.failed');
+            if (inspectIncompleteText && !data.error && data.status === 'incomplete' &&
+                data.incomplete_details?.reason === 'max_output_tokens') {
+                const output = extractResponsesOutput(data);
+                if (output.content && !output.toolCalls.length) return {ok:true, data, details:failure.details};
+            }
+            return failure;
         }
         trace.setPhase('completed');
         trace.emit('request_completed');
@@ -2035,7 +2041,7 @@ async function callOpenAiResponses(settings, payload, messages) {
             body: JSON.stringify(body)
         },
         normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs),
-        payload.abortSignal || payload.signal || null, true
+        payload.abortSignal || payload.signal || null, true, payload.inspectIncompleteText === true
     );
 
     if (!result.ok) {
@@ -2056,7 +2062,9 @@ async function callOpenAiResponses(settings, payload, messages) {
             error: '模型接口返回为空。'
         };
     }
-    return buildProviderResult(settings, result.data, output.content, output.toolCalls);
+    const reply = buildProviderResult(settings, result.data, output.content, output.toolCalls);
+    if (reply.incomplete && result.details) reply.details = result.details;
+    return reply;
 }
 
 async function compactOpenAiResponses(settings, payload = {}) {

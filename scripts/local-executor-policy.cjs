@@ -93,7 +93,7 @@ function checkPackage(packageDir, platform) {
     }
     for (const name of names) {
         if (name === 'package.json' || /^(?:electron|scripts)\/.*\.[cm]?js$/i.test(name)) {
-            checkSource(name, asar.extractFile(app, name).toString('utf8'));
+            checkSource(name, asar.extractFile(app, path.normalize(name)).toString('utf8'));
         }
     }
 }

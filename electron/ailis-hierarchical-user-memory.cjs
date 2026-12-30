@@ -165,7 +165,9 @@ class AILISHierarchicalUserMemory {
                         { role: 'user', content: JSON.stringify(input) }],
                     temperature: 0,
                     timeoutMs: 120000, tool_choice: 'none', toolChoice: 'none',
-                    onTextDelta: null, jsonMode: false, expectJson: false
+                    onTextDelta: null, jsonMode: false, expectJson: false,
+                    // The merge guard below checks finishReason and retains all source nodes.
+                    inspectIncompleteText: true
                 });
                 if (epoch !== this.state.epoch) return { ok: false, status: 'reset_during_consolidation' };
                 const text = redactSecretLikeText(outputText(response)).trim();

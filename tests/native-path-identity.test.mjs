@@ -13,7 +13,7 @@ async function packShellFixture(resources, extra = '') {
     const source = fs.mkdtempSync(path.join(path.dirname(resources), 'shell-fixture-'));
     try {
         for (const name of ['package.json', 'electron/ailis-exec-output.cjs', 'electron/ailis-exec-runtime.cjs',
-            'electron/ailis-computer-tool.cjs', 'electron/codex-model-bridge.cjs']) {
+            'electron/ailis-computer-tool.cjs', 'electron/codex-model-bridge.cjs', 'electron/agent-loop/core-loop.cjs']) {
             fs.mkdirSync(path.dirname(path.join(source, name)), { recursive: true });
             fs.copyFileSync(path.join(project, name), path.join(source, name));
         }

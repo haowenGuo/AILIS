@@ -71,13 +71,19 @@ def main():
         assert identity['success'] and identity['sourceCommit'] == commit
         def verify_gpt(report):
             assert report['success'] and report['commit'] == commit and report['version'] == version
-            assert report['localExecutorOnly'] and report['tests']['plan'] >= 4 and report['tests']['tools'] >= 6
-        verify_gpt(read(evidence / 'packaged-gpt.json'))
+            assert report['localExecutorOnly'] and report['tests']['plan'] >= 4 and report['tests']['tools'] >= 7
+        packaged_gpt = read(evidence / 'packaged-gpt.json')
+        verify_gpt(packaged_gpt)
         assert cold['code'] == 0 and cold['pass'] >= 22 and cold['fail'] == cold['cancelled'] == 0
         assert asr['success'] and len(asr['fixtures']) == 2
         if target == 'win32-x64':
             installed = read(evidence / 'nsis/clean-install-report.json')
-            verify_gpt(read(evidence / 'nsis/installed-gpt.json'))
+            installed_gpt = read(evidence / 'nsis/installed-gpt.json')
+            verify_gpt(installed_gpt)
+            assert installed_gpt['asarSha256'] == packaged_gpt['asarSha256']
+            installed_cold = read(evidence / 'nsis/installed-cold-runtime.json')
+            assert installed_cold['code'] == 0 and installed_cold['pass'] >= 22
+            assert installed_cold['fail'] == installed_cold['cancelled'] == 0
             assert installed['success'] and all(c['ok'] for c in installed['checks'])
             assert installed['cleanAgentTurn']['ok'] and installed['cleanAgentTurn']['agentTurn']['nonceMatched']
             assert read(evidence / 'nsis/installed-source-identity.json')['sourceCommit'] == commit

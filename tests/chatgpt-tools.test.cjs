@@ -124,6 +124,23 @@ test('reject suspicious metadata, do not invent a server request ID',async () =>
     assert.doesNotMatch(JSON.stringify(result),/secret|private user text|echoed/);
 });
 
+test('truncated Responses text is not a successful chat or an executable tool call', async t => {
+    const data = { status:'incomplete', output_text:'partial', incomplete_details:{reason:'max_output_tokens'} };
+    t.mock.method(globalThis,'fetch',async () => Response.json(data));
+    const api = {provider:'openai-responses',model:ASTRA,apiKey:'fixture-secret',baseUrl:'https://provider.invalid/v1'};
+    const chat = await callDesktopLlmProvider(api, {messages});
+    assert.equal(chat.ok,false);
+    assert.equal(chat.details.incompleteReason,'max_output_tokens');
+    const summary = await callDesktopLlmProvider(api, {messages,inspectIncompleteText:true});
+    assert.equal(summary.incomplete,true);
+    assert.equal(summary.finishReason,'max_output_tokens');
+    assert.equal(summary.details.incompleteReason,'max_output_tokens');
+    data.output = [{type:'function_call', name:'exec', call_id:'incomplete', arguments:'{}'}];
+    const mixed = await callDesktopLlmProvider(api, {messages,inspectIncompleteText:true});
+    assert.equal(mixed.ok,false);
+    assert.ok(!mixed.toolCalls?.length);
+});
+
 test('GPT API-key transports send equivalent strict parameters and redact failures', async t => {
     const tool = {name:'tool_search',parameters:listToolContracts().find(t => t.id === 'tool_search').schema,strict:true};
     const params = codexNativeToolSpecs([tool])[0].parameters;

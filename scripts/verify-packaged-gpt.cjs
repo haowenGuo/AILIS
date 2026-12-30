@@ -19,7 +19,7 @@ const meta = JSON.parse(archiveReader().extractFile(archive, 'package.json'));
 assert.equal(meta.ailisSourceCommit, identity.commit);
 assert.equal(meta.version, identity.version);
 const tests = {};
-for (const [key, min] of [['plan', 4], ['tools', 6]]) {
+for (const [key, min] of [['plan', 4], ['tools', 7]]) {
     const suite = path.resolve(__dirname, '../tests/chatgpt-' + key + '.test.cjs');
     const tap = execFileSync(executable, ['--test-reporter=tap', suite], {
         cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 90000,
