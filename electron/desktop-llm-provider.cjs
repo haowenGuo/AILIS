@@ -2,7 +2,7 @@ const { withProviderDiagnostics, createProviderRequestTrace } = require('./ailis
 const AILIS_CLOUD_PROVIDER = 'ailis-cloud';
 const { CODEX_MODELS } = require('./cloud-models.cjs');
 const { getDesktopPlan } = require('./chatgpt-desktop.cjs');
-const { ASTRA, failure: planFailure } = require('./chatgpt-plan.cjs');
+const { ASTRA, failure: planFailure, responseFailure } = require('./chatgpt-plan.cjs');
 const OPENAI_COMPATIBLE_PROVIDER = 'openai-compatible';
 const DEFAULT_PROVIDER = OPENAI_COMPATIBLE_PROVIDER;
 const DOUBAO_PROVIDER = 'doubao';
@@ -42,6 +42,8 @@ const PORTABLE_COMPACTION_REQUEST = [
 const {
     CODEX_MODEL_BRIDGE_PROVIDER,
     DEFAULT_CODEX_MODEL,
+    gptToolParameters,
+    restoreGptArguments,
     callCodexModelBridge,
     compactCodexModelBridge
 } = require('./codex-model-bridge.cjs');
@@ -610,9 +612,19 @@ function getErrorTextFromPayload(payload) {
         '';
 }
 
-async function httpFailure(response, trace) {
+function gptRequestFailure(response, data, trace, event) {
+    const result = planFailure(responseFailure(response, data, event));
+    const {event: upstream, ...metadata} = result.details;
+    result.details = {...trace.emit('failed', metadata), event:upstream};
+    return result;
+}
+
+async function httpFailure(response, trace, gpt) {
     const text = await response.text().catch(() => '');
     const data = safeJsonParse(text);
+    if (gpt && !['daily_quota','model_budget','request_rate','concurrency_limit'].includes(data?.code)) {
+        return gptRequestFailure(response, data, trace, 'http_error');
+    }
     const failure = {
         ok: false,
         status: response.status,
@@ -800,13 +812,19 @@ function resolveToolChoice(payload = {}) {
     return null;
 }
 
-function mapToolsForChatCompletions(tools = []) {
+function usesGptTools(settings) {
+    return settings.provider === OPENAI_RESPONSES_PROVIDER ||
+        (settings.provider === OPENAI_COMPATIBLE_PROVIDER && /^gpt-/i.test(settings.model)) ||
+        (settings.provider === AILIS_CLOUD_PROVIDER && CODEX_MODELS.includes(settings.model));
+}
+
+function mapToolsForChatCompletions(tools = [], gpt = false) {
     return normalizeToolSpecs(tools).map((tool) => ({
         type: 'function',
         function: {
             name: tool.name,
             description: tool.description,
-            parameters: tool.parameters,
+            parameters: gpt ? gptToolParameters(tool) : tool.parameters,
             ...(tool.strict || tool.name === 'request_user_input' ? { strict: tool.strict } : {})
         }
     }));
@@ -817,7 +835,7 @@ function mapToolsForResponses(tools = []) {
         type: 'function',
         name: tool.name,
         description: tool.description,
-        parameters: tool.parameters,
+        parameters: gptToolParameters(tool),
         ...(tool.strict || tool.name === 'request_user_input' ? { strict: tool.strict } : {})
     }));
 }
@@ -1078,7 +1096,7 @@ function getResolvedSettings(settings = {}) {
     };
 }
 
-async function fetchJsonWithTimeout(url, requestOptions, timeoutMs, externalSignal = null) {
+async function fetchJsonWithTimeout(url, requestOptions, timeoutMs, externalSignal = null, gpt = false) {
     const trace = createProviderRequestTrace(url, requestOptions, timeoutMs);
     const controller = new AbortController();
     let abortedByExternalSignal = false;
@@ -1102,9 +1120,12 @@ async function fetchJsonWithTimeout(url, requestOptions, timeoutMs, externalSign
         trace.setPhase('response_body');
         trace.emit('body_read_started');
         if (!response.ok) {
-            return await httpFailure(response, trace);
+            return await httpFailure(response, trace, gpt);
         }
         const data = await response.json();
+        if (gpt && (data?.error || data?.status === 'failed' || data?.status === 'incomplete')) {
+            return gptRequestFailure(response, data, trace, data.status === 'incomplete' ? 'response.incomplete' : 'response.failed');
+        }
         trace.setPhase('completed');
         trace.emit('request_completed');
         return {
@@ -1139,7 +1160,8 @@ async function fetchSseWithTimeout(
     requestOptions,
     timeoutMs,
     externalSignal = null,
-    onData = null
+    onData = null,
+    gpt = false
 ) {
     const trace = createProviderRequestTrace(url, requestOptions, timeoutMs);
     const controller = new AbortController();
@@ -1165,7 +1187,7 @@ async function fetchSseWithTimeout(
         trace.setPhase('response_body');
         trace.emit('body_read_started');
         if (!response.ok) {
-            return await httpFailure(response, trace);
+            return await httpFailure(response, trace, gpt);
         }
         const contentType = normalizeString(response.headers.get('content-type')).toLowerCase();
         if (contentType.includes('application/json')) {
@@ -1179,8 +1201,9 @@ async function fetchSseWithTimeout(
                     details: trace.fail(null, 'invalid_json_response')
                 };
             }
+            if (gpt && parsedJson.error) return gptRequestFailure(response, parsedJson, trace, 'error');
             if (typeof onData === 'function') {
-                await onData(JSON.stringify(parsedJson));
+                await onData(JSON.stringify(parsedJson), response, trace);
             }
             trace.setPhase('completed');
             trace.emit('request_completed');
@@ -1199,6 +1222,7 @@ async function fetchSseWithTimeout(
         const decoder = new TextDecoder('utf-8');
         let buffer = '';
         let dataLines = [];
+        let streamFailure;
         const flushEvent = async () => {
             if (!dataLines.length) {
                 return false;
@@ -1209,7 +1233,8 @@ async function fetchSseWithTimeout(
                 return true;
             }
             if (typeof onData === 'function') {
-                await onData(data);
+                streamFailure = await onData(data, response, trace);
+                if (streamFailure?.ok === false) return true;
             }
             return false;
         };
@@ -1251,6 +1276,10 @@ async function fetchSseWithTimeout(
         }
         if (!finished) {
             await flushEvent();
+        }
+        if (streamFailure?.ok === false) {
+            await reader.cancel().catch(() => {});
+            return streamFailure;
         }
         trace.setPhase('completed');
         trace.emit('request_completed');
@@ -1384,7 +1413,7 @@ async function callOpenAiCompatible(settings, payload, messages) {
         return invalid;
     }
 
-    const tools = mapToolsForChatCompletions(payload.tools);
+    const tools = mapToolsForChatCompletions(payload.tools, usesGptTools(settings));
     const toolChoice = resolveToolChoice(payload);
     const responseFormat = resolveChatResponseFormat(payload);
     const streamText = typeof payload.onTextDelta === 'function';
@@ -1430,7 +1459,7 @@ async function callOpenAiCompatible(settings, payload, messages) {
             },
             normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs),
             payload.abortSignal || payload.signal || null,
-            async (rawData) => {
+            async (rawData, response, trace) => {
                 const chunk = safeJsonParse(rawData);
                 if (!chunk) {
                     return;
@@ -1442,6 +1471,9 @@ async function callOpenAiCompatible(settings, payload, messages) {
                 }
                 if (streamError) return;
                 if (chunk.error) {
+                    if (usesGptTools(settings)) {
+                        return gptRequestFailure(response, chunk, trace, 'error');
+                    }
                     streamError = normalizeString(
                         chunk.error?.message || chunk.error?.error || chunk.error
                     );
@@ -1484,7 +1516,8 @@ async function callOpenAiCompatible(settings, payload, messages) {
                     current.providerMetadata = googleToolMetadata(callPart) || current.providerMetadata;
                     toolCallParts.set(index, current);
                 }
-            }
+            },
+            usesGptTools(settings)
         );
 
         if (!result.ok) {
@@ -1542,7 +1575,7 @@ async function callOpenAiCompatible(settings, payload, messages) {
             body: JSON.stringify(body)
         },
         normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs),
-        payload.abortSignal || payload.signal || null
+        payload.abortSignal || payload.signal || null, usesGptTools(settings)
     );
 
     if (!result.ok) {
@@ -1687,12 +1720,29 @@ async function callChatGPTPlan(plan, settings, payload, messages) {
     const body = planRequest({ ...converted, model:settings.model,
         tools:mapToolsForResponses(payload.tools), choice:resolveToolChoice(payload),
         text:resolveResponsesTextFormat(payload), effort:resolvePayloadReasoningEffort(payload) });
-    const signal = AbortSignal.any([payload.abortSignal || payload.signal,
-        AbortSignal.timeout(normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs))].filter(Boolean));
-    const response = await plan.responses(body, signal);
-    const data = await readResponse(response, settings.model, delta => emitTextDelta(payload.onTextDelta, delta, {
-        provider:settings.provider, model:settings.model, transport:'chatgpt-plan'
-    }));
+    const timeoutMs = normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs);
+    const signal = AbortSignal.any([payload.abortSignal || payload.signal, AbortSignal.timeout(timeoutMs)].filter(Boolean));
+    const trace = createProviderRequestTrace('https://api.openai.com/v1/responses', {method:'POST'}, timeoutMs);
+    let data;
+    try {
+        trace.emit('request_started');
+        const response = await plan.responses(body, signal, trace.requestId);
+        trace.headers(response);
+        trace.setPhase('response_body');
+        data = await readResponse(response, settings.model, delta => emitTextDelta(payload.onTextDelta, delta, {
+            provider:settings.provider, model:settings.model, transport:'chatgpt-plan'
+        }));
+        trace.setPhase('completed');
+        trace.emit('request_completed');
+    } catch (error) {
+        const result = planFailure(error);
+        const {event, ...details} = result.details || {};
+        const record = trace.emit('failed', {code:result.code, ...details});
+        result.details = event ? {...record, event} : record;
+        return result;
+    } finally {
+        await trace.flush();
+    }
     const output = extractResponsesOutput(data);
     if (!output.content && !output.toolCalls.length) return {ok:false, code:'empty_response', error:'ChatGPT 没有返回可用内容。'};
     return buildProviderResult(settings, data, output.content, output.toolCalls);
@@ -1985,7 +2035,7 @@ async function callOpenAiResponses(settings, payload, messages) {
             body: JSON.stringify(body)
         },
         normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs),
-        payload.abortSignal || payload.signal || null
+        payload.abortSignal || payload.signal || null, true
     );
 
     if (!result.ok) {
@@ -2052,7 +2102,7 @@ async function compactOpenAiResponses(settings, payload = {}) {
             body: JSON.stringify(body)
         },
         normalizeTimeoutMs(payload.timeoutMs ?? settings.timeoutMs),
-        payload.abortSignal || payload.signal || null
+        payload.abortSignal || payload.signal || null, true
     );
     if (!result.ok) {
         return {
@@ -2382,7 +2432,14 @@ async function callGemini(settings, payload, messages) {
 }
 
 async function callDesktopLlmProvider(settings = {}, payload = {}) {
-    return withProviderDiagnostics(payload, () => callDesktopLlmProviderInternal(settings, payload));
+    const result = await withProviderDiagnostics(payload, () => callDesktopLlmProviderInternal(settings, payload));
+    if (result?.ok && result.toolCalls?.length && usesGptTools(result)) {
+        const strict = new Map(normalizeToolSpecs(payload.tools).filter(t => t.strict).map(t => [t.name, t.parameters]));
+        for (const call of result.toolCalls) {
+            if (strict.has(call.name)) call.arguments = restoreGptArguments(call.arguments, strict.get(call.name));
+        }
+    }
+    return result;
 }
 
 async function callDesktopLlmProviderInternal(settings = {}, payload = {}) {

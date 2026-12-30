@@ -2297,12 +2297,7 @@ class ComputerRuntime {
         this.watchers = new Map();
         this.workspaceRoot = options.workspaceRoot || process.cwd();
         this.platformAdapter = createAILISPlatformAdapter(options.platformAdapter || options.platform || {});
-        const supportedNative = Boolean(require('./codex-exec-release.json').platforms[`${process.platform}-${process.arch}`]);
-        const execBackend = options.execBackend || process.env.AILIS_EXEC_BACKEND || (supportedNative ? 'codex' : 'legacy');
-        if (!['legacy', 'codex'].includes(execBackend)) throw new Error(`Unknown exec backend: ${execBackend}`);
-        this.nativeExec = execBackend === 'codex'
-            ? new (require('./codex-exec-runtime.cjs').CodexExecRuntime)(options.codexExec)
-            : null;
+        this.commands = new (require('./ailis-exec-runtime.cjs').AilisExecRuntime)(this.platformAdapter);
     }
 
     createWatchRecord(target, args = {}) {
@@ -3013,22 +3008,22 @@ class ComputerRuntime {
         if (guard) {
             return guard;
         }
-        // Native EXEC accepts cmd. The computer adapter also supports
+        // AILIS shell sessions accept cmd. The computer adapter also supports
         // direct argv, custom devices and per-process deadlines.
-        if (this.nativeExec && args.cmd && !commandArgs.length && args.timeoutMs == null) {
+        if (args.cmd && !commandArgs.length && args.timeoutMs == null && !this.platformAdapter.isAndroid() && !this.platformAdapter.isAppleMobile()) {
             validateWorkingDirectory(workdir);
             if (args.dryRun === true) {
                 const details = { status: 'completed', action: 'exec_command', dryRun: true,
-                    backend: 'codex', command, workdir,
-                    yield_time_ms: require('./codex-exec-runtime.cjs').execYield(args.yield_time_ms),
+                    backend: 'ailis', command, workdir,
+                    yield_time_ms: require('./ailis-exec-runtime.cjs').execYield(args.yield_time_ms),
                     max_output_tokens: args.max_output_tokens ?? 10000 };
                 return createTextResult(JSON.stringify(details, null, 2), details);
             }
             try {
-                const result = await this.nativeExec.execCommand({ ...args, cmd: command }, {
+                const result = await this.commands.execCommand({ ...args, cmd: command }, {
                     workdir, runId: context.runId || '', nested: context.codeModeNested === true
                 });
-                return createTextResult(require('./codex-exec-runtime.cjs').responseText(result), {
+                return createTextResult(require('./ailis-exec-runtime.cjs').responseText(result), {
                     ...result, status: 'completed', action: 'exec_command', command, workdir
                 });
             } catch (error) {
@@ -3263,28 +3258,28 @@ class ComputerRuntime {
         if (!id) {
             return createErrorResult('needs_config', 'write_stdin 需要 session_id 或 sessionId 参数。');
         }
-        if (this.nativeExec && !this.sessions.has(id) && !this.ptySessions.has(id)) {
+        if (this.commands.records.has(id)) {
             if (input) {
                 const approval = approvalRequired('write_stdin', args, context);
                 if (approval) return approval;
             }
             try {
-                const result = await this.nativeExec.writeStdin({ ...args, session_id: id, chars: input }, {
+                const result = await this.commands.writeStdin({ ...args, session_id: id, chars: input }, {
                     nested: context.codeModeNested === true
                 });
-                return createTextResult(require('./codex-exec-runtime.cjs').responseText(result), {
+                return createTextResult(require('./ailis-exec-runtime.cjs').responseText(result), {
                     ...result, status: 'completed', action: 'write_stdin'
                 });
             } catch (error) {
                 return createErrorResult('exec_failed', error.message, {
-                    action: 'write_stdin', error: error.message, nativeSessionId: id
+                    action: 'write_stdin', error: error.message, failedSessionId: id
                 });
             }
         }
         const processRecord = this.sessions.get(id);
         const ptyRecord = this.ptySessions.get(id);
         if (!processRecord && !ptyRecord) {
-            return createErrorResult('not_found', `没有找到 unified exec 会话：${id}`, { sessionId: id });
+            return createErrorResult('not_found', `没有找到 unified exec 会话：${id}`, { failedSessionId: id });
         }
         if (input) {
             const approval = approvalRequired('write_stdin', args, context);
@@ -3334,10 +3329,10 @@ class ComputerRuntime {
 
     async processKill(args, context) {
         const id = commandSessionId(args);
-        if (this.nativeExec?.records.has(id)) {
+        if (this.commands.records.has(id)) {
             const approval = approvalRequired('process_kill', args, context);
             if (approval) return approval;
-            const result = await this.nativeExec.terminate(id);
+            const result = await this.commands.terminate(id);
             return createTextResult(JSON.stringify(result), { status: 'completed', action: 'process_kill', sessionId: id, ...result });
         }
         const record = this.sessions.get(id);
@@ -3370,7 +3365,7 @@ class ComputerRuntime {
 
     async stopOwnedRun(runId) {
         if (!runId) return false;
-        const nativeStopped = this.nativeExec ? await this.nativeExec.stopOwnedRun(runId) : true;
+        const commandsStopped = await this.commands.stopOwnedRun(runId);
         const alive = record => record.child
             ? Boolean(record.child.pid && record.child.exitCode === null && record.child.signalCode === null)
             : record.status === 'running';
@@ -3381,11 +3376,11 @@ class ComputerRuntime {
         }
         const until = Date.now() + 15000;
         while (records.some(alive) && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 50));
-        return nativeStopped && records.every(record => !alive(record));
+        return commandsStopped && records.every(record => !alive(record));
     }
 
     async shutdown() {
-        if (this.nativeExec) await this.nativeExec.shutdown();
+        await this.commands.shutdown();
         for (const record of this.watchers.values()) {
             try {
                 record.watcher?.close();

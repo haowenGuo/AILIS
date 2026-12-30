@@ -7,6 +7,41 @@ import { createRequire } from 'node:module';
 const { sameExecutable } = createRequire(import.meta.url)('../scripts/native-path-identity.cjs');
 const { afterPack } = createRequire(import.meta.url)('../electron-builder.runtime.cjs');
 const fixWindowsIcon = createRequire(import.meta.url)('../scripts/fix-windows-exe-icon.cjs');
+const { checkPackage, archiveReader } = createRequire(import.meta.url)('../scripts/local-executor-policy.cjs');
+const project = path.resolve(import.meta.dirname, '..');
+async function packShellFixture(resources, extra = '') {
+    const source = fs.mkdtempSync(path.join(path.dirname(resources), 'shell-fixture-'));
+    try {
+        for (const name of ['package.json', 'electron/ailis-exec-output.cjs', 'electron/ailis-exec-runtime.cjs',
+            'electron/ailis-computer-tool.cjs', 'electron/codex-model-bridge.cjs']) {
+            fs.mkdirSync(path.dirname(path.join(source, name)), { recursive: true });
+            fs.copyFileSync(path.join(project, name), path.join(source, name));
+        }
+        if (extra) {
+            fs.mkdirSync(path.dirname(path.join(source, extra)), {recursive:true});
+            fs.writeFileSync(path.join(source, extra), 'fixture, not an executable');
+        }
+        await archiveReader().createPackage(source, path.join(resources, 'app.asar'));
+    } finally { fs.rmSync(source, {recursive:true, force:true}); }
+}
+test('real ASAR and unpacked paths reject embedded, renamed-path and transitive CLI payloads', async t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ailis-exec-archive-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const resources = path.join(root, 'resources');
+    fs.mkdirSync(resources);
+    await packShellFixture(resources);
+    checkPackage(root, 'win32');
+    for (const extra of ['vendor/deep/CoDeX.ExE', 'node_modules/@openai/codex/bin/codex.js',
+        'electron/codex-exec-client.cjs', 'scripts/codex-transport-comparison.cjs']) {
+        await packShellFixture(resources, extra);
+        assert.throws(() => checkPackage(root, 'win32'), /Stale external command runtime/, extra);
+    }
+    await packShellFixture(resources);
+    const bin = path.join(resources, 'app.asar.unpacked', 'vendor', 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'codex'), 'not executable');
+    assert.throws(() => checkPackage(root, 'linux'), /Stale external command runtime/);
+});
 test('Mac uses pinned archive extraction instead of copying an unpacked framework', async () => {
     const { electronDist } = createRequire(import.meta.url)('../electron-builder.runtime.cjs');
     assert.equal(await electronDist({platformName:'darwin'}), undefined);
@@ -23,6 +58,9 @@ test('Mac signing ignores only verified framework aliases and rejects real or es
     const context = {electronPlatformName:'darwin', appOutDir:path.join(root,'out'), packager:{projectDir:root}};
     try {
         fs.mkdirSync(path.join(framework,'Versions/A/Libraries'),{recursive:true});
+        const resources = path.join(context.appOutDir, 'AILIS.app/Contents/Resources');
+        fs.mkdirSync(resources, {recursive:true});
+        await packShellFixture(resources);
         fs.symlinkSync(path.join(framework,'Versions/A/Libraries'),path.join(framework,'Libraries'),process.platform==='win32'?'junction':'dir');
         await afterPack(context);
         fs.unlinkSync(path.join(framework,'Libraries'));

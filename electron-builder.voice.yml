@@ -4,7 +4,6 @@ productName: AILIS
 artifactName: ${productName}-${version}-offline-voice-${arch}.${ext}
 electronDist: node_modules/electron/dist
 icon: build/icon.png
-afterPack: scripts/fix-windows-exe-icon.cjs
 directories:
   output: D:/AILIS/Build/AILIS-voice
 electronLanguages:

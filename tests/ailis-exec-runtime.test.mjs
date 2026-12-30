@@ -7,8 +7,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 
 const require = createRequire(import.meta.url);
-const { CodexExecRuntime } = require('../electron/codex-exec-runtime.cjs');
-const { defaultBinary } = require('../electron/codex-exec-client.cjs');
+const { AilisExecRuntime } = require('../electron/ailis-exec-runtime.cjs');
 const { ComputerRuntime } = require('../electron/ailis-computer-tool.cjs');
 const { AILISPlatformAdapter } = require('../electron/ailis-platform-adapter.cjs');
 const { AILISCodeModeRuntime } = require('../electron/ailis-code-mode-runtime.cjs');
@@ -27,17 +26,44 @@ const context = { approved: true, permissionProfile: 'danger-full-access', sessi
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ailis-native-contracts-'));
 const platform = new TestPlatform({ platform: process.platform });
 
-test('real pinned Codex exec-server contracts', { timeout: 120000 }, async t => {
-    assert.ok(fs.existsSync(defaultBinary()), 'Install the pinned binary before running real integration tests');
-    const runtime = new CodexExecRuntime();
+test('desktop and evaluation entry points do not require an external command server', () => {
+    const base = new URL('../', import.meta.url);
+    for (const name of ['electron/codex-exec-client.cjs', 'electron/codex-exec-runtime.cjs',
+        'electron/codex-exec-release.json', 'scripts/install-codex-exec.cjs', 'scripts/bundle-codex-exec.cjs']) {
+        assert.equal(fs.existsSync(new URL(name, base)), false, name);
+    }
+    for (const name of ['electron/ailis-exec-runtime.cjs', 'electron/ailis-computer-tool.cjs',
+        'electron-builder.runtime.cjs', 'scripts/build-native-release.mjs', 'scripts/gaia-v3/worker.cjs',
+        '.github/workflows/release-clean-install.yml']) {
+        const source = fs.readFileSync(new URL(name, base), 'utf8');
+        assert.doesNotMatch(source, /AILIS_(?:CODEX_EXEC_BINARY|EXEC_BACKEND)|codex\.exe|(?:install|bundle)-codex-exec|codex-exec-(?:runtime|client|release)/i, name);
+    }
+});
+
+test('AILIS command sessions', { timeout: 120000 }, async t => {
+    const runtime = new AilisExecRuntime();
     const options = { workdir: root, nested: true, runId: 'native-contracts' };
     try {
-        await t.test('starts official version without model authentication', async () => {
-            const info = await runtime.client.start();
-            assert.equal(info.executorVersion, '0.159.0');
-            assert.notEqual(runtime.client.home, process.env.CODEX_HOME);
+        await t.test('no external EXEC dependency even with a stale override', async t => {
+            const before = process.env.AILIS_CODEX_EXEC_BINARY;
+            const backend = process.env.AILIS_EXEC_BACKEND;
+            process.env.AILIS_EXEC_BACKEND = 'codex';
+            process.env.AILIS_CODEX_EXEC_BINARY = path.join(root, 'missing', 'codex.exe');
+            t.after(() => {
+                if (backend === undefined) delete process.env.AILIS_EXEC_BACKEND;
+                else process.env.AILIS_EXEC_BACKEND = backend;
+                if (before === undefined) delete process.env.AILIS_CODEX_EXEC_BINARY;
+                else process.env.AILIS_CODEX_EXEC_BINARY = before;
+            });
+            const terminal = new ComputerRuntime({workspaceRoot:root});
+            try {
+                const r = await terminal.execCommand({cmd:command('cwd')}, context,
+                    {workspaceRoot:root,workspaceDir:root,platformAdapter:platform});
+                assert.equal(r.details.exit_code, 0, r.content[0].text);
+                assert.equal(fs.realpathSync.native(r.details.output.trim()), fs.realpathSync.native(root));
+                assert.equal(terminal.commands.records.size, 0);
+            } finally { await terminal.shutdown(); }
         });
-        const pid = runtime.client.child.pid;
         await t.test('merges stdout and stderr without regrouping streams', async () => {
             const r = await runtime.execCommand({ cmd: command('order') }, options);
             assert.equal(r.output.replaceAll('\r', ''), 'A_STDOUT\nB_STDERR\nC_STDOUT\n');
@@ -65,9 +91,6 @@ test('real pinned Codex exec-server contracts', { timeout: 120000 }, async t => 
             assert.match(r.output, /FINAL_DIAGNOSTIC\n$/);
             assert.match(r.output, /bytes omitted/);
         });
-        await t.test('multiple calls reuse one exec-server process', async () => {
-            assert.equal(runtime.client.child.pid, pid);
-        });
         await t.test('parallel commands have isolated outputs', async () => {
             const values = await Promise.all(['order', 'utf8', 'cwd'].map(mode => runtime.execCommand({ cmd: command(mode) }, options)));
             assert.equal(values[0].output.replaceAll('\r', ''), 'A_STDOUT\nB_STDERR\nC_STDOUT\n');
@@ -76,8 +99,8 @@ test('real pinned Codex exec-server contracts', { timeout: 120000 }, async t => 
             assert.equal(normalize(values[2].output), normalize(root));
         });
         await t.test('write_stdin returns new output, not the previous snapshot', async () => {
-            const duration = process.platform === 'win32' ? 11200 : 1400;
-            const first = await runtime.execCommand({ cmd: command('long', duration), yield_time_ms: 250 }, options);
+            const duration = process.platform === 'win32' ? 11200 : 2500;
+            const first = await runtime.execCommand({ cmd: command('long', duration), yield_time_ms: 1500 }, options);
             assert.match(first.output, /FIRST/);
             assert.ok(first.session_id);
             const second = await runtime.writeStdin({ session_id: first.session_id, yield_time_ms: 5000 }, options);
@@ -87,16 +110,16 @@ test('real pinned Codex exec-server contracts', { timeout: 120000 }, async t => 
             assert.ok(second.wall_time_seconds < 4, 'poll time must not be cumulative process age');
         });
         await t.test('ordinary input to a non-TTY session is rejected', async () => {
-            const duration = process.platform === 'win32' ? 11200 : 1400;
-            const first = await runtime.execCommand({ cmd: command('long', duration), yield_time_ms: 250 }, options);
+            const duration = process.platform === 'win32' ? 11200 : 2500;
+            const first = await runtime.execCommand({ cmd: command('long', duration), yield_time_ms: 1500 }, options);
             await assert.rejects(runtime.writeStdin({ session_id: first.session_id, chars: 'not writable' }, options), /stdin is closed/);
             await runtime.terminate(first.session_id);
         });
         await t.test('native PTY accepts stdin and reports the reply', async () => {
-            const first = await runtime.execCommand({ cmd: command('echo'), tty: true, yield_time_ms: 250 }, options);
+            const first = await runtime.execCommand({ cmd: command('echo'), tty: true, yield_time_ms: 1500 }, options);
             assert.match(first.output, /READY/);
             assert.ok(first.session_id);
-            const reply = await runtime.writeStdin({ session_id: first.session_id, chars: 'hello\n', yield_time_ms: 1000 }, options);
+            const reply = await runtime.writeStdin({ session_id: first.session_id, chars: 'hello\n', yield_time_ms: 4000 }, options);
             assert.match(reply.output, /REPLY:hello/);
             assert.equal(reply.exit_code, 0);
         });
@@ -105,24 +128,19 @@ test('real pinned Codex exec-server contracts', { timeout: 120000 }, async t => 
             assert.equal(r.exit_code, 143);
             assert.equal(r.session_id, undefined);
         });
-        await t.test('rejects an unverified binary instead of falling back', async () => {
-            const isolated = new CodexExecRuntime({ binary: fixture });
-            try {
-                await assert.rejects(isolated.client.start(), /SHA256 mismatch/);
-                assert.equal(isolated.client.child, undefined);
-            } finally { await isolated.shutdown(); }
+        await t.test('failure to spawn is reported once, without replay', async () => {
+            await assert.rejects(runtime.execCommand({cmd:command('cwd'), shell:path.join(root,'missing-shell')},options), /ENOENT/);
+            assert.equal(runtime.records.size,0);
         });
-        await t.test('close during startup cannot launch a late server', async () => {
-            const isolated = new CodexExecRuntime();
-            const starting = isolated.client.start();
+        await t.test('shutdown rejects subsequent starts', async () => {
+            const isolated = new AilisExecRuntime();
             await isolated.shutdown();
-            await assert.rejects(starting, /closed during startup/);
-            assert.equal(isolated.client.child, undefined);
+            await assert.rejects(isolated.execCommand({cmd:command('cwd')},options), /closed/);
         });
         await t.test('normal shutdown cleans up the owned native child process', async () => {
-            const isolated = new CodexExecRuntime();
+            const isolated = new AilisExecRuntime();
             try {
-                const first = await isolated.execCommand({ cmd: command('hold'), yield_time_ms: 250 }, options);
+                const first = await isolated.execCommand({ cmd: command('hold'), yield_time_ms: 1500 }, options);
                 const pid = Number(first.output.match(/PID:(\d+)/)?.[1]);
                 assert.ok(pid > 0 && pid !== process.pid);
                 await isolated.shutdown();
@@ -142,32 +160,22 @@ test('real pinned Codex exec-server contracts', { timeout: 120000 }, async t => 
         });
         await t.test('run cleanup terminates only that run, not another session', async () => {
             const [first, second] = await Promise.all([
-                runtime.execCommand({ cmd: command('hold'), yield_time_ms: 250 }, { ...options, runId: 'owner-one' }),
-                runtime.execCommand({ cmd: command('hold'), yield_time_ms: 250 }, { ...options, runId: 'owner-two' })
+                runtime.execCommand({ cmd: command('hold'), yield_time_ms: 1500 }, { ...options, runId: 'owner-one' }),
+                runtime.execCommand({ cmd: command('hold'), yield_time_ms: 1500 }, { ...options, runId: 'owner-two' })
             ]);
             assert.ok(first.session_id && second.session_id);
             assert.equal(await runtime.stopOwnedRun('owner-one'), true);
             assert.equal(runtime.records.has(String(first.session_id)), false);
             const other = runtime.records.get(String(second.session_id));
-            assert.ok(other && !other.exited);
+            assert.ok(other && !other.closed);
             assert.equal(await runtime.stopOwnedRun('owner-two'), true);
-        });
-        await t.test('protocol failure is not silently retried or downgraded', async () => {
-            const isolated = new CodexExecRuntime();
-            try {
-                await isolated.client.start();
-                isolated.client.child.kill('SIGKILL');
-                await isolated.client.closed;
-                await assert.rejects(isolated.execCommand({ cmd: command('cwd') }, options), /exec-server/);
-                assert.equal(isolated.client.nextId, 2, 'no command was replayed');
-            } finally { await isolated.shutdown(); }
         });
     } finally { await runtime.shutdown(); }
 });
 
 test('AILIS permission and Code Mode integration', { timeout: 30000 }, async t => {
     const terminal = new ComputerRuntime({ workspaceRoot: root, platformAdapter: platform });
-    assert.ok(terminal.nativeExec instanceof CodexExecRuntime, 'mainline must select native exec without an evaluation-only switch');
+    assert.ok(terminal.commands instanceof AilisExecRuntime, 'mainline must use local command sessions');
     const dispatchRuntime = { workspaceRoot: root, workspaceDir: root, platformAdapter: platform };
     const exec = new AILISCodeModeRuntime({ async dispatchTool({ tool, args, context: nestedContext }) {
         const ctx = { ...context, ...nestedContext };
@@ -176,10 +184,10 @@ test('AILIS permission and Code Mode integration', { timeout: 30000 }, async t =
         throw new Error('Unexpected tool: ' + tool);
     } });
     try {
-        await t.test('permission check happens before the native server starts', async () => {
+        await t.test('permission check happens before the shell starts', async () => {
             const blocked = await terminal.execCommand({ cmd: command('cwd'), workdir: root }, {}, dispatchRuntime);
             assert.equal(blocked.details.status, 'needs_approval');
-            assert.equal(terminal.nativeExec.client.child, undefined);
+            assert.equal(terminal.commands.records.size, 0);
         });
         const tool = createExecToolSpec(['exec_command', 'write_stdin'].map(name => ({
             type: 'function', name, parameters: getToolContract(name).schema
@@ -198,7 +206,7 @@ test('AILIS permission and Code Mode integration', { timeout: 30000 }, async t =
             assert.match(result.text, /"exit_code":42/);
         });
         await t.test('real exec worker sees a rejected stdin operation as an error', async () => {
-            const args = { cmd: command('hold'), workdir: root, yield_time_ms: 250 };
+            const args = { cmd: command('hold'), workdir: root, yield_time_ms: 1500 };
             let result = await exec.execute({ profileId: tool.x_ailis_code_mode_profile, context,
                 input: '// @exec: {"yield_time_ms": 1000, "max_output_tokens": 1000}\n' +
                     'const r = await tools.exec_command(' + JSON.stringify(args) + '); ' +

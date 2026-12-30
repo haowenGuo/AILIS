@@ -29,7 +29,8 @@ function sanitizeProviderDetails(details, secrets = []) {
     if (!details || typeof details !== 'object') return null;
     const out = {};
     for (const key of ['requestId', 'endpointKind', 'method', 'phase', 'event', 'abortSource',
-        'name', 'code', 'causeCode', 'causeMessage', 'message', 'serverRequestId', 'quotaCode', 'quotaScope']) {
+        'name', 'code', 'causeCode', 'causeMessage', 'message', 'serverRequestId', 'quotaCode', 'quotaScope',
+        'param', 'errorType', 'incompleteReason']) {
         if (typeof details[key] === 'string') out[key] = safeText(details[key], secrets);
     }
     for (const key of ['timeoutMs', 'elapsedMs', 'httpStatus', 'receivedBytes', 'retryAfter']) {
@@ -42,6 +43,31 @@ function sanitizeProviderDetails(details, secrets = []) {
         }));
     }
     return out;
+}
+
+// Never copy upstream messages, echoed inputs, tokens or the full error object into the transcript.
+function gptFailureDetails(response, payload, event = 'http_error') {
+    const snapshot = payload?.response || payload;
+    const error = snapshot?.error || payload?.error || payload;
+    const id = ['x-request-id', 'openai-request-id', 'request-id'].map(key =>
+        response?.headers?.get?.(key) || response?.headers?.[key]).find(Boolean)
+        || payload?.request_id || snapshot?.request_id || error?.request_id;
+    const tag = /^[a-z][a-z0-9_.-]{0,95}$/i;
+    const field = /^[a-z_]\w*(?:\[\d{1,6}\]|\.[a-z0-9_]+)*$/i;
+    const details = { event, httpStatus: response?.status ?? response?.statusCode };
+    const add = (key, value, pattern) => {
+        if (typeof value === 'string' && value.length <= 160 && pattern.test(value) &&
+            !/(?:^|[._])(?:sk-|sess-|eyJ|bearer)/i.test(value) &&
+            !(key === 'param' && /(?:password|authorization|access_token|refresh_token|api_key)/i.test(value))) {
+            details[key] = value;
+        }
+    };
+    add('serverRequestId', id, /^[a-z0-9_-]+$/i);
+    add('code', typeof error === 'string' ? error : error?.code, tag);
+    if (error?.type !== 'error') add('errorType', error?.type, tag);
+    add('param', error?.param, field);
+    add('incompleteReason', snapshot?.incomplete_details?.reason, tag);
+    return sanitizeProviderDetails(details);
 }
 
 function createProviderRequestTrace(url, options, timeoutMs) {
@@ -85,13 +111,14 @@ function createProviderRequestTrace(url, options, timeoutMs) {
         return value;
     };
     return {
+        requestId: base.requestId,
         emit,
         flush() { return pending; },
         setPhase(value) { phase = value; },
         addBytes(value) { receivedBytes += value; },
         headers(response) {
             httpStatus = response.status;
-            serverRequestId = safeText(response.headers?.get?.('x-request-id') || '', secrets, 128);
+            serverRequestId = gptFailureDetails(response).serverRequestId || '';
             phase = 'response_headers';
             emit('response_headers');
         },
@@ -114,4 +141,4 @@ function createProviderRequestTrace(url, options, timeoutMs) {
     };
 }
 
-module.exports = { withProviderDiagnostics, createProviderRequestTrace, sanitizeProviderDetails };
+module.exports = { withProviderDiagnostics, createProviderRequestTrace, sanitizeProviderDetails, gptFailureDetails };

@@ -1,6 +1,7 @@
 // Shared build-time allowlist, consumed by both desktop release variants.
 const { desktopFiles, assertDesktopBuild } = require('./scripts/production-closure.cjs');
 const { assertBundledAsr } = require('./scripts/bundled-asr-contract.cjs');
+const executorPolicy = require('./scripts/local-executor-policy.cjs');
 const path = require('node:path');
 // pnpm installs the native addon as a sibling of sherpa-onnx-node. The
 // electron-builder dependency walker can omit this optional platform package.
@@ -15,7 +16,9 @@ module.exports = {
     electronDist: async options => options.platformName === 'darwin' ? undefined :
         require('node:path').join(__dirname, 'node_modules/electron/dist'),
     afterPack: async context => {
-        await require('./scripts/bundle-codex-exec.cjs').bundleCodexExec(context);
+        const packageDir = context.electronPlatformName === 'darwin'
+            ? path.join(context.appOutDir, 'AILIS.app') : context.appOutDir;
+        executorPolicy.checkPackage(packageDir, context.electronPlatformName);
         await require('./scripts/fix-windows-exe-icon.cjs')(context);
         if (context.electronPlatformName === 'win32') {
             // Electron extracting a lone .node from app.asar leaves its DLLs behind.
@@ -26,7 +29,6 @@ module.exports = {
         }
         if (context.electronPlatformName !== 'darwin') return;
         const fs = require('node:fs/promises');
-        const path = require('node:path');
         const app = path.join(context.appOutDir, 'AILIS.app');
         const framework = path.join(app, 'Contents/Frameworks/Electron Framework.framework');
         const rows = [];
@@ -56,6 +58,7 @@ module.exports = {
         }
     },
     beforePack: async context => {
+        executorPolicy.checkCheckout(context.packager.projectDir);
         assertDesktopBuild(context.packager.projectDir);
         if (context.packager.config.extraMetadata?.ailisBundledAsr) {
             await assertBundledAsr(context.packager.projectDir, context.electronPlatformName, context.arch);

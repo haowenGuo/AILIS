@@ -8,6 +8,18 @@ These rules are hard constraints for Agent and Harness development in this repos
 
 Allowed deterministic guards include schema validation, permission enforcement, timeout/cost safety limits, lifecycle status recording, and lossless reference preservation. They must report observations back to the model instead of substituting their own semantic plan.
 
+## Local command execution (non-negotiable)
+
+AILIS owns desktop and AILIS benchmark shell execution. Keep exec_command and
+write_stdin on the local AILIS runtime (system shell and node-pty). Do not
+install, bundle, locate, launch, or silently fall back to Codex CLI/exec-server
+for AILIS, including in clean installs, CI setup, or evaluation preflights.
+Keep ChatGPT OAuth, HTTP model calls and tool schemas separate from the CLI.
+Independent comparison runners and frozen historical evidence are not product
+dependencies. Do not change them to make AILIS pass. Run
+`node scripts/local-executor-policy.cjs` before handoff. Never bypass the
+source, archive or cold-profile checks to resolve a missing dependency.
+
 ## Official Benchmark Execution
 
 The ten-task comparison in `docs/tool-regression-10.md` is optional, not a

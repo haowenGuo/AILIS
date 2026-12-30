@@ -4,6 +4,7 @@
 const http = require('node:http');
 const { randomUUID, randomBytes, createHash } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { gptFailureDetails } = require('./ailis-provider-diagnostics.cjs');
 
 const ISSUER = 'https://auth.openai.com';
 const RESOURCE = 'https://api.openai.com/v1';
@@ -13,17 +14,48 @@ const LOGIN = '请从桌面对话框登录 ChatGPT，再使用 Astra。';
 const random = () => randomBytes(32).toString('base64url');
 
 class PlanError extends Error {
-    constructor(message, code = 'chatgpt_plan', status) {
+    constructor(message, code = 'chatgpt_plan', status, details) {
         super(message);
         this.code = code;
         this.status = status;
+        if (details) this.details = details;
     }
 }
 function failure(error) {
-    if (error instanceof PlanError) return { ok: false, code: error.code, error: error.message, status: error.status };
+    if (error instanceof PlanError) return { ok: false, code: error.code, error: error.message, status: error.status,
+        ...(error.details ? {details: error.details} : {}) };
     if (error?.name === 'AbortError') return { ok: false, code: 'aborted', error: '已取消 ChatGPT 请求。' };
     if (error?.name === 'TimeoutError') return { ok: false, code: 'timeout', error: 'ChatGPT 请求超时，请重试。' };
     return { ok: false, code: 'provider_error', error: '无法连接 ChatGPT，请检查网络后重试。' };
+}
+
+function responseFailure(res, payload, event = 'http_error') {
+    const details = gptFailureDetails(res, payload, event);
+    const { code, errorType, param, incompleteReason } = details;
+    const status = res.status >= 400 ? res.status : undefined;
+    const matches = (...values) => values.includes(code) || values.includes(errorType);
+    let message = 'ChatGPT 未完成回复，请稍后重试。';
+    if (matches('subscription_sharing_usage_limit_exceeded', 'insufficient_quota', 'usage_limit_reached')) {
+        message = 'ChatGPT 可用额度已达上限，请查看套餐用量。';
+    } else if (status === 429 || matches('rate_limit_exceeded', 'rate_limit_error')) {
+        message = 'ChatGPT 请求受到频率限制，请稍后重试。';
+    } else if (status === 401 || status === 403 || matches('authentication_error', 'permission_denied', 'invalid_token')) {
+        message = 'ChatGPT 未授权此请求，请检查账号或重新登录。';
+    } else if (incompleteReason === 'max_output_tokens') {
+        message = 'ChatGPT 本次回复达到输出长度上限，请分段处理。';
+    } else if (incompleteReason === 'content_filter') {
+        message = 'ChatGPT 本次回复被内容过滤中止。';
+    } else if (matches('context_length_exceeded')) {
+        message = 'ChatGPT 输入超过上下文上限，请缩短输入。';
+    } else if (status === 400 || status === 422 || matches('invalid_request_error', 'invalid_function_parameters',
+        'invalid_json_schema', 'invalid_value', 'unsupported_parameter', 'invalid_parameter')) {
+        message = 'ChatGPT 拒绝了请求参数' + (param ? '（' + param + '）' : '') + '，请检查请求格式。';
+    } else if (status >= 500 || matches('server_error', 'internal_server_error', 'overloaded_error')) {
+        message = 'ChatGPT 服务暂时异常，请稍后重试。';
+    } else if (status) message = 'ChatGPT 请求失败（HTTP ' + status + '）。';
+    const reason = code || incompleteReason || errorType;
+    return new PlanError(message + (reason ? ' [' + reason + ']' : ''),
+        code || (event === 'response.incomplete' ? 'response_incomplete' : 'chatgpt_request'), status, details);
 }
 
 async function authorize(open, hostId, account, signal) {
@@ -119,9 +151,10 @@ function createPlan({ read, write, request, open, now = Date.now }) {
             if (rotating && ['invalid_grant','invalid_refresh_token','token_expired','refresh_token_expired',
                 'refresh_token_invalidated','refresh_token_reused'].includes(data.error)) {
                 forgetTokens();
-                throw new PlanError(LOGIN, 'needs_config');
+                throw new PlanError(LOGIN, 'needs_config', res.status, gptFailureDetails(res, data, 'refresh_failed'));
             }
-            throw new PlanError('ChatGPT 授权未完成，请重新登录。', 'chatgpt_auth', res.status);
+            throw new PlanError('ChatGPT 授权未完成，请重新登录。', 'chatgpt_auth', res.status,
+                gptFailureDetails(res, data, 'authorization_failed'));
         }
         const scopes = (data.scope ?? (rotating ? current().tokens.scope : '')).split(/\s+/);
         if (!scopes.includes(SCOPE) || !scopes.includes('resource.invoke')) {
@@ -148,7 +181,8 @@ function createPlan({ read, write, request, open, now = Date.now }) {
     }
     async function discover(tokens, signal) {
         const res = await send(RESOURCE + '/models', { signal, headers: { Authorization: 'Bearer ' + tokens.access } });
-        if (!res.ok) throw new PlanError('无法获取 ChatGPT 模型列表，请稍后重试。', 'chatgpt_catalog', res.status);
+        if (!res.ok) throw new PlanError('无法获取 ChatGPT 模型列表，请稍后重试。', 'chatgpt_catalog', res.status,
+            gptFailureDetails(res, await res.json().catch(() => null), 'catalog_failed'));
         const catalog = await res.json();
         if (!Array.isArray(catalog.models)) throw new PlanError('ChatGPT 模型列表格式异常。');
         const match = catalog.models.find(item => item.visibility === 'list' && item.slug === ASTRA);
@@ -212,13 +246,14 @@ function createPlan({ read, write, request, open, now = Date.now }) {
         commit({...current(), model});
         return model;
     }
-    async function responses(body, signal) {
+    async function responses(body, signal, requestId = randomUUID()) {
         const identity = active.signal;
         const tokens = await readyTokens();
         identity.throwIfAborted();
         if (!current().model || body.model !== ASTRA) throw new PlanError('当前 ChatGPT 账号没有可用的 Astra，请选择 DeepSeek。');
         const post = token => send(RESOURCE + '/responses', { method:'POST', signal:AbortSignal.any([identity, signal].filter(Boolean)),
-            headers: { Authorization:'Bearer ' + token.access, 'Content-Type':'application/json', Accept:'text/event-stream' },
+            headers: { Authorization:'Bearer ' + token.access, 'Content-Type':'application/json', Accept:'text/event-stream',
+                'X-Client-Request-Id':requestId },
             body:JSON.stringify(body) }, 0);
         let res = await post(tokens);
         if (res.status === 401) {
@@ -226,14 +261,7 @@ function createPlan({ read, write, request, open, now = Date.now }) {
             await res.body?.cancel();
             res = await post(await refresh(tokens));
         }
-        if (!res.ok) {
-            const code = (await res.json().catch(() => null))?.error?.code;
-            const message = res.status === 429 ? 'ChatGPT 用量或频率达到限制，请查看套餐用量。' :
-                res.status === 401 || res.status === 403 ? 'ChatGPT 未授权此请求，请检查账号或重新登录。' :
-                'ChatGPT 请求失败 (HTTP ' + res.status + ')。';
-            throw new PlanError(message, ['subscription_sharing_usage_limit_exceeded','rate_limit_exceeded'].includes(code)
-                ? code : 'chatgpt_request', res.status);
-        }
+        if (!res.ok) throw responseFailure(res, await res.json().catch(() => null));
         return res;
     }
     async function signOut() {
@@ -258,4 +286,4 @@ function createPlan({ read, write, request, open, now = Date.now }) {
     return {status, login, catalog, responses, signOut, cancel: () => pending?.controller.abort()};
 }
 
-module.exports = { ASTRA, createPlan, PlanError, failure };
+module.exports = { ASTRA, createPlan, PlanError, failure, responseFailure };

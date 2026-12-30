@@ -124,12 +124,13 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Prepare native terminal executable permissions
         run: node scripts/prepare-native-node.cjs
-      - name: Install pinned native command runtime
-        if: runner.os != 'macOS'
-        run: node scripts/install-codex-exec.cjs
-      - name: Native EXEC, permission and cancellation contracts
-        if: runner.os != 'macOS'
-        run: node --test --test-concurrency=1 tests/codex-exec-native.test.mjs
+      - name: Require GPT strict schemas, login and redacted transport regressions
+        run: pnpm test:desktop-llm
+      - name: Require independent local shell and dependency policy
+        run: node scripts/local-executor-policy.cjs
+      - run: node --test tests/local-executor-policy.test.cjs
+      - name: AILIS local EXEC, permission and cancellation contracts
+        run: node --test --test-concurrency=1 tests/ailis-exec-runtime.test.mjs
       - name: Verify compiled policy
         run: node scripts/build-outer-runtime.cjs --check
       - name: Source packaging and ASR contracts
@@ -157,8 +158,6 @@ jobs:
           tests/ailis-task-artifacts.test.mjs
           tests/ailis-cloud-vision.test.mjs
           tests/ailis-vision-model-router.test.mjs
-          tests/desktop-llm-provider.test.mjs
-          tests/ailis-provider-diagnostics.test.mjs
           tests/ailis-agent-runner.test.mjs
           tests/ailis-context-budget.test.mjs
           tests/ailis-unified-compaction.test.mjs
@@ -226,7 +225,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ailis-v1.8.2-${{ matrix.target }}-${{ github.sha }}
+          name: ailis-v1.8.3-${{ matrix.target }}-${{ github.sha }}
           compression-level: 0
           retention-days: 7
           path: |

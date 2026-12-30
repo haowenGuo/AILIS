@@ -5,6 +5,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import {spawn,execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import executorPolicy from './local-executor-policy.cjs';
 import periphery from './verify-packaged-periphery.cjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const release=path.join(root,'release');
@@ -20,15 +21,17 @@ async function run(command,args,env={}) {
 async function sha(file) { const h=crypto.createHash('sha256');for await(const b of createReadStream(file))h.update(b);return h.digest('hex'); }
 const pnpm=(...args)=>run(process.platform==='win32'?'cmd.exe':'pnpm',process.platform==='win32'?['/d','/s','/c','pnpm',...args]:args);
 async function build() {
+    executorPolicy.checkCheckout(root);
     if(!['win32-x64','linux-x64','darwin-x64','darwin-arm64'].includes(key))throw Error(`Unsupported target ${key}`);
     if(git('status','--porcelain','--untracked-files=no'))throw Error('Release source must be a clean commit');
     if(process.env.GITHUB_SHA && git('rev-parse','HEAD')!==process.env.GITHUB_SHA)throw Error('CI/source identity mismatch');
+    await pnpm('test:desktop-llm');
     const identity={version,commit:git('rev-parse','HEAD'),platform:process.platform,arch:process.arch,files:[]};
     const required=['electron/main.cjs','electron/ailis-gateway.cjs','electron/agent-loop/runner.cjs',
         'electron/ailis-runtime-budget.cjs',
         'electron/ailis-spoken-reply.cjs','electron/r12-performance.mjs','electron/ailis-memory-summary.cjs',
-        'electron/codex-cli-contract.cjs','electron/codex-cli-runtime.cjs','electron/codex-exec-client.cjs',
-        'electron/codex-exec-runtime.cjs','electron/codex-cli-tools-0.178.0-alpha.5.json',
+        'electron/codex-cli-contract.cjs','electron/codex-cli-runtime.cjs','electron/ailis-exec-output.cjs',
+        'electron/ailis-exec-runtime.cjs','electron/codex-cli-tools-0.178.0-alpha.5.json',
         'electron/ailis-hierarchical-user-memory.cjs','electron/ailis-memory-store.cjs',
         'electron/ailis-code-mode-runtime.cjs','electron/ailis-code-mode-worker.cjs','electron/codex-code-mode-protocol.cjs',
         'electron/ailis-platform-adapter.cjs','electron/ailis-local-patch.cjs','electron/local-asr-manager.cjs',
@@ -104,6 +107,9 @@ async function verify({unpacked=false}={}) {
     const resources=path.join(packageDir,process.platform==='darwin'?'Contents/Resources':'resources');
     const executable=path.join(packageDir,process.platform==='darwin'?'Contents/MacOS/AILIS':process.platform==='win32'?'AILIS.exe':'ailis');
     const env={ELECTRON_RUN_AS_NODE:'1'};
+    executorPolicy.checkPackage(packageDir, process.platform);
+    await run(process.execPath,[path.join(root,'scripts/verify-packaged-gpt.cjs'),packageDir,
+        path.join(release,`source-identity-${key}.json`),path.join(reportDir,'packaged-gpt.json')]);
     await run(executable,[path.join(root,'tests/live-asr-package.cjs')],env);
     await run(executable,[path.join(root,'scripts/probe-native-package.cjs'),packageDir,path.join(release,`source-identity-${key}.json`),path.join(reportDir,'package-identity.json')],env);
     await run(executable,[path.join(root,'scripts/test-clean-runtime.mjs'),'--module-root',path.join(resources,'app.asar/electron'),

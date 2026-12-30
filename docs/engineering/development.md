@@ -14,7 +14,7 @@ node scripts/build-outer-runtime.cjs --check
 node scripts/compile-periphery-runtime.cjs --check
 ```
 
-Windows x64 和 Linux x64 另运行 `node scripts/install-codex-exec.cjs`，校验指定版本的原生命令执行程序。macOS 使用平台适配器，不运行此安装命令。再用 `pnpm desktop:dev` 启动，或用 `pnpm build:desktop` 构建并校验 R12。首次准备模型运行时需要网络。
+桌面命令由 AILIS 启动系统 Shell，交互会话使用项目依赖 node-pty，无需安装额外的命令服务器。用 `pnpm desktop:dev` 启动，或用 `pnpm build:desktop` 构建并校验 R12。首次准备模型运行时需要网络。
 
 修改 TypeScript 宿主后，运行对应的编译脚本（不带 --check），连同生成的文件一起核对。修改用户层应用请看[可编辑外围](editable-periphery.md)，不需要改 Electron 宿主。
 

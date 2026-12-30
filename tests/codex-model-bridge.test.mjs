@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
 
 const require = createRequire(import.meta.url);
+const { buildProcessTreeTerminationPlan, resolveCodexEntrypoint } = require('../scripts/codex-transport-comparison.cjs');
 const {
     buildCodexBridgeDecisionSchema,
     buildCodexBridgePrompt,
@@ -15,7 +16,6 @@ const {
     buildCodexCompactionRequest,
     buildCodexV2CompactionRequest,
     buildCodexResponsesRequest,
-    buildProcessTreeTerminationPlan,
     codexNativeToolSpecs,
     codexResponsesInputItems,
     codexResponsesCanonicalItems,
@@ -30,7 +30,6 @@ const {
     retainedCodexV2CompactionMessages,
     resolveCodexBridgeMaxAttempts,
     resolveCodexBridgeRetryDelayMs,
-    resolveCodexEntrypoint,
     shouldRetryCodexBridgeFailure
 } = require('../electron/codex-model-bridge.cjs');
 const { CODE_MODE_FREEFORM_GRAMMAR } = require('../electron/codex-code-mode-protocol.cjs');

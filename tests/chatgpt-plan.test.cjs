@@ -1,10 +1,13 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const appRequire = process.env.AILIS_TEST_ASAR
+    ? require('node:module').createRequire(require('node:path').join(process.env.AILIS_TEST_ASAR, 'package.json'))
+    : require('node:module').createRequire(require('node:path').resolve(__dirname, '../package.json'));
 const { createHash, generateKeyPairSync } = require('node:crypto');
-const { SignJWT, exportJWK } = require('jose');
-const { createPlan, ASTRA } = require('../electron/chatgpt-plan.cjs');
-const { readResponse } = require('../electron/chatgpt-responses.cjs');
+const { SignJWT, exportJWK } = appRequire('jose');
+const { createPlan, ASTRA } = appRequire('./electron/chatgpt-plan.cjs');
+const { readResponse } = appRequire('./electron/chatgpt-responses.cjs');
 const {publicKey,privateKey} = generateKeyPairSync('rsa', {modulusLength:2048});
 const auth = 'https://auth.openai.com';
 const api = 'https://api.openai.com/v1';
@@ -124,8 +127,8 @@ test('hidden Astra cannot be used; refresh is single-flight and revocation stops
 test('desktop provider uses local plan, carries tool history, streams and never falls back',async t=>{
     const f=fixture(), plan=f.create();
     await plan.login();
-    t.mock.method(require('../electron/chatgpt-desktop.cjs'),'getDesktopPlan',()=>plan);
-    const {callDesktopLlmProvider}=require('../electron/desktop-llm-provider.cjs');
+    t.mock.method(appRequire('./electron/chatgpt-desktop.cjs'),'getDesktopPlan',()=>plan);
+    const {callDesktopLlmProvider}=appRequire('./electron/desktop-llm-provider.cjs');
     const network=t.mock.method(global,'fetch',async()=>{throw Error('unexpected network')});
     const chunks=[];
     const settings={provider:'ailis-cloud',model:ASTRA};

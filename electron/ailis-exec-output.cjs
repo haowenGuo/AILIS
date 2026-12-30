@@ -1,6 +1,7 @@
 // Apache-2.0. Derived from openai/codex 687a119f0fcaace47e1f1abcc77cec6c813fd6da:
 // core/src/unified_exec/head_tail_buffer.rs, tools/context.rs,
 // utils/string/src/truncate.rs and utils/output-truncation/src/lib.rs.
+// Pure JS output formatting; no external command runtime is involved.
 const OUTPUT_MAX_BYTES = 1024 * 1024;
 
 class HeadTailBuffer {

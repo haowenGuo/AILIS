@@ -1,6 +1,6 @@
 {
   "name": "ailis",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "description": "AILIS desktop companion with R12 Live2D, V3 agent tools, session memory, voice and editable TypeScript apps.",
   "type": "module",
   "main": "electron/main.cjs",
@@ -133,7 +133,7 @@
     "assets:web-vrm": "node scripts/build-ailis-web-vrm.mjs",
     "test:ailis-web-vrm": "node --test tests/ailis-web-vrm.test.mjs",
     "test:openclaw-tools": "node --test tests/openclaw-tool-surface.test.mjs",
-    "test:desktop-llm": "node --test tests/desktop-llm-provider.test.mjs",
+    "test:desktop-llm": "node --test tests/desktop-llm-provider.test.mjs tests/chatgpt-plan.test.cjs tests/chatgpt-tools.test.cjs tests/ailis-provider-diagnostics.test.mjs",
     "test:ailis-persona-renderer": "node --test tests/ailis-persona-renderer.test.mjs",
     "test:ailis-character-runtime": "node --test tests/ailis-character-runtime.test.mjs",
     "motion:intake:scan": "node scripts/scan-motion-intake.mjs",

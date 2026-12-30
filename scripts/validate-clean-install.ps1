@@ -154,6 +154,8 @@ try {
     Add-Check -Name "installed-version" -Ok ($installedVersion -like "$ExpectedVersion*") -Detail $installedVersion
 
     if ($VerifyBundledRuntime) {
+        & node (Join-Path $PSScriptRoot 'verify-packaged-gpt.cjs') $installRoot (Join-Path $ArtifactRoot 'source-identity-win32-x64.json') (Join-Path $ReportRoot 'installed-gpt.json')
+        Add-Check -Name 'installed-gpt-and-executor-policy' -Ok ($LASTEXITCODE -eq 0) -Detail 'Installed ASAR, local shell, login fixtures and GPT strict parameters'
         $priorNodeMode = $env:ELECTRON_RUN_AS_NODE
         $env:ELECTRON_RUN_AS_NODE = '1'
         try {

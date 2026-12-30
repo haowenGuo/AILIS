@@ -1,6 +1,7 @@
 'use strict';
 
-const { PlanError } = require('./chatgpt-plan.cjs');
+const { PlanError, responseFailure } = require('./chatgpt-plan.cjs');
+const { gptFailureDetails } = require('./ailis-provider-diagnostics.cjs');
 
 // Plan access uses the stateless HTTP subset of Responses, not Chat Completions.
 function planRequest({ model, input, instructions, tools, choice, text, effort }) {
@@ -29,7 +30,9 @@ function planRequest({ model, input, instructions, tools, choice, text, effort }
 
 async function readResponse(res, model, onDelta) {
     const { EventSourceParserStream } = require('eventsource-parser/stream');
-    if (!res.body) throw new PlanError('ChatGPT 没有返回流。');
+    const interrupted = message => new PlanError(message, 'stream_interrupted', undefined,
+        gptFailureDetails(res, null, 'stream_interrupted'));
+    if (!res.body) throw interrupted('ChatGPT 没有返回流。');
     const events = res.body.pipeThrough(new TextDecoderStream())
         .pipeThrough(new EventSourceParserStream({maxBufferSize:16 * 1024 * 1024}));
     const reader = events.getReader();
@@ -39,6 +42,9 @@ async function readResponse(res, model, onDelta) {
             if (done || value.data === '[DONE]') break;
             const event = JSON.parse(value.data);
             const snapshot = event.response;
+            if (['error','response.failed','response.incomplete'].includes(event.type)) {
+                throw responseFailure(res, event, event.type);
+            }
             if (snapshot?.model && snapshot.model !== model && !snapshot.model.startsWith(model + '-')) {
                 throw new PlanError('ChatGPT 返回模型与所选模型不一致。');
             }
@@ -46,11 +52,11 @@ async function readResponse(res, model, onDelta) {
                 await onDelta(event.delta);
             }
             if (event.type === 'response.completed' && Array.isArray(snapshot?.output)) return snapshot;
-            if (['error','response.failed','response.incomplete'].includes(event.type)) {
-                throw new PlanError('ChatGPT 未完成回复，请检查套餐用量或稍后重试。');
-            }
         }
-        throw new PlanError('ChatGPT 回复流提前中断。', 'stream_interrupted');
+        throw interrupted('ChatGPT 回复流提前中断。');
+    } catch (error) {
+        if (error instanceof PlanError || ['AbortError','TimeoutError'].includes(error?.name)) throw error;
+        throw interrupted(error instanceof SyntaxError ? 'ChatGPT 回复流格式异常。' : 'ChatGPT 回复流提前中断。');
     } finally {
         await reader.cancel().catch(() => {});
     }

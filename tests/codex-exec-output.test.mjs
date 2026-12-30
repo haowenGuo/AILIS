@@ -7,11 +7,17 @@ import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 const require = createRequire(import.meta.url);
-const { HeadTailBuffer, truncateMiddle } = require('../electron/codex-exec-output.cjs');
+const { HeadTailBuffer, truncateMiddle } = require('../electron/ailis-exec-output.cjs');
 const root = fileURLToPath(new URL('../', import.meta.url));
 
 test('ported output algorithms match the untouched official Rust source', () => {
-    const release = require('../electron/codex-exec-release.json');
+    const release = {
+        "version": "0.159.0",
+        "sourceSha256": {
+            "codex-rs/core/src/unified_exec/head_tail_buffer.rs": "51773c7e340e8b3be3494d96e88ed6f6ec6d53845475d7ae167ccaff80297a1d",
+            "codex-rs/utils/string/src/truncate.rs": "2a9b276c271c298e4f96c392b6abb9a3b1a7b77e823663fb743a64aaddcf0311"
+        }
+    };
     for (const [file, sha256] of Object.entries(release.sourceSha256)) {
         const source = fs.readFileSync(path.join(root, 'third_party', 'codex-exec', release.version, file));
         assert.equal(createHash('sha256').update(source).digest('hex'), sha256, `Upstream reference changed: ${file}`);

@@ -4,10 +4,10 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+const { callCodexAppServerBridgeOnce } = require('./codex-transport-comparison.cjs');
 const {
     buildCodexBridgeDecisionSchema,
     buildCodexResponsesRequest,
-    callCodexAppServerBridgeOnce,
     callCodexModelBridge
 } = require('../electron/codex-model-bridge.cjs');
 

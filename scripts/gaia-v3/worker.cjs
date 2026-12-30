@@ -8,7 +8,6 @@ const path = require('node:path');
 const os = require('node:os');
 const { createHash } = require('node:crypto');
 const spec = require('../../evals/gaia-v3/manifest.json');
-const release = require('../../electron/codex-exec-release.json');
 const projectRoot = path.resolve(__dirname, '../..');
 const sha = data => createHash('sha256').update(data).digest('hex');
 
@@ -21,10 +20,6 @@ async function main() {
         if (/API_?KEY|SECRET|PASSWORD|ACCESS_TOKEN|^AILIS_|^CODEX_(?:APP_TOOLS|MCP_NODE|SESSION|THREAD|TOOL_CALL)/i.test(k))
             delete process.env[k];
     }
-    const { defaultBinary } = require('../../electron/codex-exec-client.cjs');
-    const binary = defaultBinary();
-    const platform = release.platforms[process.platform + '-' + process.arch];
-    assert.equal(sha(fs.readFileSync(binary)), platform.sha256, 'Pinned EXEC binary mismatch');
     const input = live ? path.resolve(args[1]) : null;
     const task = live ? JSON.parse(fs.readFileSync(path.join(input, 'input.json'), 'utf8'))
         : { question: 'Offline V3 contract check', file: '' };
@@ -44,7 +39,7 @@ async function main() {
         TEMP: temp, TMP: temp, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1',
         AILIS_MANAGED_SEARXNG: '0', AILIS_CODEX_REASONING_EFFORT: spec.effort,
         AILIS_CODEX_MODEL_BRIDGE_MAX_ATTEMPTS: '1', AILIS_CODEX_PROTOCOL_AUDIT_MODE: 'summary',
-        AILIS_CODEX_PROTOCOL_AUDIT_PATH: log, AILIS_CODEX_EXEC_BINARY: binary
+        AILIS_CODEX_PROTOCOL_AUDIT_PATH: log
     });
     // The historical worker explicitly selected V3. The offline check tests the shipped default.
     if (live) process.env.AILIS_CODEX_TOOL_CONTRACT = spec.mode;
@@ -97,7 +92,20 @@ async function main() {
             assert.equal(body.input[0].type, 'additional_tools');
             assert.equal(sha(JSON.stringify(body.input[0].tools)), spec.toolHeadSha256);
             assert.equal(body.input[1].content[0].text, 'AILIS');
-            console.log('Verified default V3 tool prefix, persona slot, append-only memory, summary and EXEC ' + release.version);
+            const { ComputerRuntime } = require('../../electron/ailis-computer-tool.cjs');
+            const terminal = new ComputerRuntime({workspaceRoot: workspace});
+            try {
+                let r = await terminal.execCommand({cmd:'echo AILIS_OFFLINE_READY'}, {approved:true},
+                    {workspaceRoot:workspace,workspaceDir:workspace,platformAdapter:terminal.platformAdapter});
+                let output = r.details.output || '';
+                while (r.details.session_id) {
+                    r = await terminal.writeStdin({session_id:r.details.session_id,chars:''}, {approved:true});
+                    output += r.details.output || '';
+                }
+                assert.equal(r.details.exit_code, 0);
+                assert.match(output, /AILIS_OFFLINE_READY/);
+            } finally { await terminal.shutdown(); }
+            console.log('Verified V3 tool prefix, persona slot and local AILIS shell (not a historical replay)');
             return;
         }
         process.chdir(workspace);
@@ -111,7 +119,7 @@ async function main() {
         const ms = Date.now() - start;
         assert(!controller.signal.aborted && ms <= spec.timeoutMs);
         assert(result.status === 'completed' && result.ok !== false && result.displayText?.trim());
-        atomic(path.join(dir, 'response.json'), { id: task.id, sessionId, runId, ms, status: result.status,
+        atomic(path.join(dir, 'response.json'), { id: task.id, sessionId, runId, ms, status: result.status, executor:'ailis-local',
             displayText: result.displayText, exactAnswerSubmission: result.exactAnswerSubmission ?? result.exact_answer_submission,
             exactAnswer: result.exactAnswer ?? result.exact_answer, taskResult: { exact_answer: result.taskResult?.exact_answer ?? result.task_result?.exact_answer },
             taskRunHandoff: { exactAnswer: result.taskRunHandoff?.exactAnswer ?? result.task_run_handoff?.exact_answer } });

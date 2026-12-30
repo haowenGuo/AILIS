@@ -1,18 +1,16 @@
 # GAIA 165 · V3 FINAL 复现
 
-基准是 `gaia165-v3-final-20261221` 的运行目录，而不是当时的 Git HEAD。原评测在 Windows x64 上显式选择 `codex-v3`。现在同一协议默认启用，显式选择旧协议仍有效。人设和 EXEC 由 AILIS 处理。评测使用统一 Agent、每题新工作区、只读记忆、摘要服务、直接工具执行；不是跨题共享记忆的实验。
+基准是 `gaia165-v3-final-20261221` 的运行目录，而不是当时的 Git HEAD。原评测在 Windows x64 上显式选择 `codex-v3`。现在同一协议默认启用，显式选择旧协议仍有效。模型协议和工具调度由 AILIS 处理。原任务在启动时校验旧版命令服务器；当前桌面和 worker 由 AILIS 自行启动系统 Shell，不能把历史成绩当作新执行器的实测分数。评测使用统一 Agent、每题新工作区、只读记忆、摘要服务、直接工具执行；不是跨题共享记忆的实验。
 
 ## 1. 从干净检出验证程序
 
-以下为 Windows x64 复算步骤。在仓库根目录运行，使用 Node 22.17.1、pnpm 10.33.0。不要设置指向旧主仓的 NODE_PATH。以下命令不发起模型请求。首次安装需要 npm 依赖、Electron 和固定的 Codex EXEC 发行包，后者由安装脚本校验发布哈希，不随仓库提交。
+以下为 Windows x64 复算步骤。在仓库根目录运行，使用 Node 22.17.1、pnpm 10.33.0。不要设置指向旧主仓的 NODE_PATH。以下命令不发起模型请求。首次安装需要项目依赖和 Electron，命令运行不再下载或查找外部 CLI。
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm build:outer-host
-node scripts/install-codex-exec.cjs
-node scripts/gaia-v3/verify.mjs
 node scripts/gaia-v3/worker.cjs
-node --test tests/codex-cli-contract.test.cjs tests/codex-functions-contract.test.cjs tests/ailis-memory-summary.test.mjs tests/ailis-unified-agent.test.mjs tests/codex-exec-native.test.mjs
+node --test tests/codex-cli-contract.test.cjs tests/codex-functions-contract.test.cjs tests/ailis-memory-summary.test.mjs tests/ailis-unified-agent.test.mjs tests/ailis-exec-runtime.test.mjs
 ```
 
 如果采用禁用安装脚本的离线安装（`pnpm install --offline --frozen-lockfile --ignore-scripts`），需另运行 `node node_modules/electron/install.js`，然后继续构建。离线必须已缓存对应发行包。不要复制旧仓库的 node_modules。构建生成 electron/outer-host 下的九个模块，源文件在 runtime/outer-host。
@@ -22,6 +20,10 @@ node --test tests/codex-cli-contract.test.cjs tests/codex-functions-contract.tes
 - 无参数 worker 在独立临时目录构造探测请求，检查网关、append-only、摘要、EXEC 和首段工具声明哈希。不会向模型发送，不能证明回答质量。
 
 ## 2. 对已完成的 165 题做离线复算
+
+仅核查旧任务对命令工具的使用，运行 `node scripts/gaia-v3/audit-exec.mjs "JOB_DIR"`。此命令检查 632 个冻结文件和 165 个验收结果的摘要，按各题已验收尝试的 audit.jsonl 统计工具调用（审计日志本身不在结果摘要内）。2026-12-21 这批任务中，44 题有调用，121 题无调用；594 次调用中 567 次工具完成、27 次参数无效。工具完成不等于命令退出码为零或答题正确。
+
+下面的 `verify.mjs` 另要求检出目录匹配历史版本清单，不能在已替换命令执行器的工作树中通过；请在原始匹配版本运行。不要用当前源码覆盖历史指纹。
 
 原始数据、模型应答、账号信息和附件均不进 Git。需要原运行档案；传入绝对路径，不依赖历史机器的盘符。第一项参数是含 runtime、cases 的目录；第二项为历史匿名输入列表 questions.json；第三项为含 score.per_task 的原 validation 参考文件。
 

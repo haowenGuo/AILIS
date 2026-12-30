@@ -7,6 +7,10 @@ const [packageDir,identityFile,reportFile]=process.argv.slice(2);
 const identity=JSON.parse(fs.readFileSync(identityFile,'utf8'));
 const resources=path.join(packageDir,process.platform==='darwin'?'Contents/Resources':'resources');
 const app=path.join(resources,'app.asar');
+assert(!fs.existsSync(path.join(resources,'codex-exec')), 'External command runtime in packaged resources');
+for (const file of ['ailis-exec-runtime.cjs','ailis-exec-output.cjs']) {
+    assert(fs.existsSync(path.join(app,'electron',file)), 'Missing local shell component: '+file);
+}
 const metadata=JSON.parse(fs.readFileSync(path.join(app,'package.json'),'utf8'));
 assert.equal(metadata.version,identity.version);
 assert.equal(metadata.ailisSourceCommit,identity.commit);

@@ -258,17 +258,21 @@ test('Agent Loop -> EXEC worker -> local tools -> model-visible receipt works wi
     const server = http.createServer(async (req, res) => {
         let body = ''; for await (const chunk of req) body += chunk;
         const request = JSON.parse(body); scenario.requests.push(request);
-        const first = scenario.requests.length === 1;
+        const discover = scenario.name === 'follow-up' && scenario.requests.length === 1;
+        const first = scenario.requests.length === (scenario.name === 'follow-up' ? 2 : 1);
         const previousTool = request.messages.filter(m => m.role === 'tool').at(-1)?.content || '';
         const pendingCell = previousTool.match(/Script running with cell ID ([\w-]+)/)?.[1];
         const waiting = !first && pendingCell && scenario.requests.length < 8;
         res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ choices: [{ message: first ? {
-            role: 'assistant', content: '', tool_calls: [{ id: 'isolated-exec-probe', type: 'function',
+        res.end(JSON.stringify({ choices: [{ message: discover ? {
+            role: 'assistant', content: '', tool_calls: [{ id: 'discover-read', type: 'function',
+                function: { name: 'tool_search', arguments: JSON.stringify({query:'read'}) } }]
+        } : first ? {
+            role: 'assistant', content: '', tool_calls: [{ id: 'isolated-exec-' + scenario.name, type: 'function',
                 function: { name: 'exec', arguments: JSON.stringify({ input: scenario.code }) } }]
         } : waiting ? {role:'assistant',content:'',tool_calls:[{id:`isolated-wait-${scenario.requests.length}`,type:'function',
             function:{name:'exec_wait',arguments:JSON.stringify({cell_id:pendingCell,yield_time_ms:10000})}}]}
-            : { role: 'assistant', content: 'LOCAL_TEST_COMPLETE' }, finish_reason: first || waiting ? 'tool_calls' : 'stop' }],
+            : { role: 'assistant', content: 'LOCAL_TEST_COMPLETE' }, finish_reason: discover || first || waiting ? 'tool_calls' : 'stop' }],
         usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } }));
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -280,12 +284,15 @@ test('Agent Loop -> EXEC worker -> local tools -> model-visible receipt works wi
         // a caller would, before asserting the final stdout. No runtime timeout
         // or model instruction is changed by this test-only lifecycle handling.
         { name: 'success', code: `let r=await tools.exec_command({cmd:"echo EXEC_COMMAND_OK"});text(r);for(let n=0;r.session_id&&n<30;n++){r=await tools.write_stdin({session_id:r.session_id,chars:"",yield_time_ms:1000});text(r);}if(r.session_id)throw Error("Probe shell did not finish");text(await tools.apply_patch(${JSON.stringify(patch)}));`, expected: /EXEC_COMMAND_OK/, permission: 'workspace-write' },
+        { name: 'follow-up', code: `text(await tools.read({path:"via-exec.txt"}));`, expected: /EXEC_PATCH_OK/, permission: 'workspace-write' },
         { name: 'invalid-cwd', code: `text(await tools.exec_command({cmd:"echo NEVER",workdir:${JSON.stringify(path.join(f.workspace, 'missing-directory'))}}));`, expected: /Invalid working directory/, permission: 'workspace-write' },
         { name: 'denied-patch', code: `text(await tools.apply_patch(${JSON.stringify(patch)}));`, expected: /read_only/, permission: 'read-only' }
     ];
     for (const c of cases) {
         scenario = { ...c, requests: [] };
-        const result = await f.gateway.runAgent({ message: 'Run isolated contract probe.', sessionId: `clean-${c.name}`,
+        const followUp = c.name === 'follow-up';
+        const result = await f.gateway.runAgent({ message: followUp ? 'Read the previous file.' : 'Run isolated contract probe.',
+            sessionId: followUp ? 'clean-success' : `clean-${c.name}`,
             context: { agentRole: 'unified_agent', agentLoop: 'llm', directToolExecutor: true,
                 approved: true, permissionProfile: c.permission,
                 llmSettings: { provider: 'openai-compatible', baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
@@ -294,6 +301,11 @@ test('Agent Loop -> EXEC worker -> local tools -> model-visible receipt works wi
         assert.ok(scenario.requests.length >= 2 && scenario.requests.length < 8);
         const observation = scenario.requests.at(-1).messages.filter(m => m.role === 'tool').map(m => m.content).join('\n');
         assert.match(observation, c.expected);
+        if (followUp) {
+            const receipts = scenario.requests.at(-1).messages.filter(m => m.role === 'tool');
+            assert.ok(receipts.some(m => m.tool_call_id === 'discover-read' && /read/.test(m.content)));
+            assert.match(receipts.at(-1).content, c.expected);
+        }
         if (c.name === 'success') assert.equal(await fs.readFile(path.join(f.workspace, 'via-exec.txt'), 'utf8'), 'EXEC_PATCH_OK\n');
     }
 });

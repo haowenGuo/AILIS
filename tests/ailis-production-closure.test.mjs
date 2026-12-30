@@ -9,6 +9,26 @@ const require = createRequire(import.meta.url);
 const { ROOT, audit, assertValid, desktopFiles, assertDesktopBuild, extract, readManifest } = require('../scripts/production-closure.cjs');
 const report = audit();
 
+test('desktop includes the local executor and refuses stale external command payloads', async t => {
+    const config = require('../electron-builder.runtime.cjs');
+    for (const file of ['electron/ailis-exec-runtime.cjs', 'electron/ailis-exec-output.cjs']) {
+        assert.ok(config.files.includes(file), file);
+    }
+    assert.ok(!config.files.includes('scripts/codex-transport-comparison.cjs'));
+    const bridge = require('../electron/codex-model-bridge.cjs');
+    assert.equal(bridge.callCodexAppServerBridgeOnce, undefined);
+    assert.equal(bridge.resolveCodexEntrypoint, undefined);
+    assert.equal(typeof bridge.callCodexModelBridge, 'function');
+    const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ailis-stale-package-'));
+    t.after(() => fs.rmSync(appOutDir, { recursive: true, force: true }));
+    for (const folder of ['resources', 'AILIS.app/Contents/Resources']) {
+        fs.mkdirSync(path.join(appOutDir, folder, 'codex-exec'), { recursive: true });
+    }
+    for (const electronPlatformName of ['win32', 'linux', 'darwin']) {
+        await assert.rejects(config.afterPack({ appOutDir, electronPlatformName }), /Stale external command runtime/);
+    }
+});
+
 test('desktop packaging keeps TypeScript standard libraries as runtime data', () => {
     const config = require('../electron-builder.runtime.cjs');
     assert.ok(config.files.some(rule => typeof rule === 'object' && rule.from === 'node_modules/typescript/lib'

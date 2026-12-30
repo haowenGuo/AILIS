@@ -69,10 +69,15 @@ def main():
         cold = read(evidence / 'packaged-cold-runtime.json')
         asr = read(evidence / 'offline-asr.json')
         assert identity['success'] and identity['sourceCommit'] == commit
+        def verify_gpt(report):
+            assert report['success'] and report['commit'] == commit and report['version'] == version
+            assert report['localExecutorOnly'] and report['tests']['plan'] >= 4 and report['tests']['tools'] >= 6
+        verify_gpt(read(evidence / 'packaged-gpt.json'))
         assert cold['code'] == 0 and cold['pass'] >= 22 and cold['fail'] == cold['cancelled'] == 0
         assert asr['success'] and len(asr['fixtures']) == 2
         if target == 'win32-x64':
             installed = read(evidence / 'nsis/clean-install-report.json')
+            verify_gpt(read(evidence / 'nsis/installed-gpt.json'))
             assert installed['success'] and all(c['ok'] for c in installed['checks'])
             assert installed['cleanAgentTurn']['ok'] and installed['cleanAgentTurn']['agentTurn']['nonceMatched']
             assert read(evidence / 'nsis/installed-source-identity.json')['sourceCommit'] == commit
