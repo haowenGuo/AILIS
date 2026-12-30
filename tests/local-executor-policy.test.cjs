@@ -63,10 +63,24 @@ test('a new process runs a shell with a system-only PATH and stale backend setti
     const result = spawnSync(process.execPath, ['-e', `
         const { AilisExecRuntime } = require('./electron/ailis-exec-runtime.cjs');
         const shell = new AilisExecRuntime();
-        shell.execCommand({ cmd: 'echo AILIS_SELF_HOSTED', login: false }, {workdir: process.cwd()})
-            .then(r => { if (r.exit_code !== 0 || r.output.trim() !== 'AILIS_SELF_HOSTED') throw Error('No shell output'); })
-            .finally(() => shell.shutdown());
-    `], { cwd: root, env, windowsHide: true, timeout: 30000, encoding: 'utf8' });
+        // A cold Windows shell can return a live session at the first yield.
+        // Collect incremental output without launching the command a second time.
+        async function probe() {
+            let result = await shell.execCommand({ cmd: 'echo AILIS_SELF_HOSTED', login: false }, {workdir: process.cwd()});
+            let output = result.output;
+            for (let polls = 0; result.session_id && polls < 6; polls++) {
+                result = await shell.writeStdin({ session_id: result.session_id, chars: '', yield_time_ms: 5000 });
+                output += result.output;
+            }
+            if (result.session_id) throw Error('Shell probe still running after six polls');
+            if (result.exit_code !== 0 || output.trim() !== 'AILIS_SELF_HOSTED') {
+                throw Error('Shell probe failed: exit=' + result.exit_code + ', output bytes=' + Buffer.byteLength(output));
+            }
+            process.stdout.write(output.trim());
+        }
+        probe().finally(() => shell.shutdown());
+    `], { cwd: root, env, windowsHide: true, timeout: 50000, encoding: 'utf8' });
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, 'AILIS_SELF_HOSTED');
 });
