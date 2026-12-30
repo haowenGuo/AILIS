@@ -39,7 +39,7 @@ async function build() {
         'electron/preload.cjs','electron/ailis-task-interaction.cjs','electron/ailis-task-file-diff.cjs',
         'electron/live/host.cjs','electron/live/director.cjs','electron/live/preload.cjs','electron/live/stream-asr.cjs',
         'electron/ailis-transcript-codec.cjs','electron/chatgpt-plan.cjs','electron/chatgpt-desktop.cjs','electron/chatgpt-responses.cjs',
-        'electron/butter-dialog.cjs','electron/butter-dialog-preload.cjs','electron/ailis-self-update-ipc.cjs',
+        'electron/butter-dialog.cjs','electron/butter-dialog-preload.cjs',
         'electron/codex-native-instructions.cjs','electron/prompts/codex-gpt-5.6.instructions.md',
         'electron/desktop-llm-provider.cjs','electron/ailis-provider-diagnostics.cjs',
         'electron/ailis-vision-model-router.cjs','electron/codex-model-bridge.cjs',
