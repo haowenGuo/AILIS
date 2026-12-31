@@ -47,13 +47,11 @@ def main():
     for target in TARGETS:
         matches = [j for j in jobs if j['name'] == f'Native package and offline acceptance - {target}']
         assert len(matches) == 1 and matches[0]['conclusion'] == 'success', target
-    # The authenticated maintainer creates this exact draft/tag. Actions can upload
-    # attachments here, but cannot create or publish releases in this repository.
-    drafts = [release for release in api('releases?per_page=100') if release['tag_name'] == tag]
-    assert len(drafts) == 1
-    draft = drafts[0]
-    assert draft['draft'] and draft['target_commitish'] == commit
-    assert api('git/ref/tags/' + tag)['object']['sha'] == commit
+    from reissue_183 import RUN, NEW, TAG, original, verify_archive, exchange
+    assert args.run == RUN and commit == NEW and tag == TAG
+    assert run['head_repository']['full_name'] == REPO and run['head_branch'] == 'release/v1.8.3-portrait'
+    verify_archive()
+    release = original()
     stage = Path('publication-stage')
     stage.mkdir()
     summaries = []
@@ -118,17 +116,7 @@ def main():
     expected = {p.name: {'size': p.stat().st_size, 'digest': 'sha256:' + digest(p)} for p in stage.iterdir()}
     assert sum(name.endswith(('.exe', '.dmg', '.zip', '.deb', '.tar.gz', '.AppImage'))
                and 'acceptance' not in name for name in expected) == 9
-    existing = {a['name']: {'size': a['size'], 'digest': a.get('digest')} for a in draft['assets']}
-    assert all(name in expected and value == expected[name] for name, value in existing.items())
-    for file in sorted(stage.iterdir()):
-        if file.name in existing:
-            continue
-        subprocess.run(['gh', 'release', 'upload', tag, str(file), '--repo', REPO], check=True)
-    remote = api(f'releases/{draft["id"]}')
-    actual = {a['name']: {'size': a['size'], 'digest': a.get('digest')} for a in remote['assets']}
-    assert actual == expected and remote['draft'], 'Asset identity mismatch; keep release draft'
-    # The maintainer publishes only after this run succeeds with all digests verified.
-    print(json.dumps({'readyToPublish': tag, 'commit': commit, 'assets': len(expected)}), flush=True)
+    exchange(stage, expected, release)
 
 
 if __name__ == '__main__':
