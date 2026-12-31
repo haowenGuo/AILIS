@@ -3,6 +3,7 @@ import { illustratedIds } from './r12-illustrated.js';
 import { compileStudio } from './r12-studio.js';
 import { polishNumbers } from './r12-polish-catalog.js';
 import { attachFooting } from './r12-footing.js';
+import { loadHeadband } from './r12-headband.js';
 import { validPerformance } from '../../electron/r12-performance.mjs';
 
 // Same recipes as the accepted maid-retake1 review. No review server,
@@ -140,6 +141,11 @@ export async function connectMaid(avatar) {
     rig.maid=createMaidScores(rig.clips,avatar.definition.FileReferences);
     const art=new Image();
     art.src=new URL('../../scripts/r12-motion-review/footwear-reference.png',import.meta.url).href;
-    await art.decode();
-    if (!avatar.disposed) return attachFooting(avatar,art);
+    const [, accessories] = await Promise.all([
+        art.decode(),
+        loadHeadband(avatar.core._model.drawables).catch(error => {
+            console.warn('[R12] Headband unavailable; keeping original hair', error);
+        })
+    ]);
+    if (!avatar.disposed) return attachFooting(avatar,art,accessories);
 }

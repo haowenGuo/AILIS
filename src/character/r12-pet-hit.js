@@ -61,6 +61,12 @@ function covers(d, i, x, y, opaque, cloth) {
 export function createPetHitTest(avatar) {
     let opaque;
     const masks=new WeakMap();
+    function maskFor(image) {
+        if (!masks.has(image)) {
+            try { masks.set(image,readAlpha(image)); } catch { masks.set(image,null); }
+        }
+        return masks.get(image);
+    }
     return (clientX, clientY) => {
         if (!avatar.isModelLoaded || !avatar.performanceRig) return null;
         const { model, app, intrinsic } = avatar, im = model.internalModel;
@@ -73,19 +79,29 @@ export function createPetHitTest(avatar) {
         const x = (point.x - intrinsic.width / 2) / im.pixelsPerUnit;
         const y = (intrinsic.height / 2 - point.y) / im.pixelsPerUnit;
         const d = avatar.core._model.drawables;
+        const sideOf = id => {
+            const center = im.getDrawableBounds(d.ids.indexOf(id), {});
+            return point.x < center.x + center.width / 2 ? 'L' : 'R';
+        };
         if (opaque === undefined) {
             try { opaque = readAlpha(model.textures[0].source.resource); }
             catch { opaque = null; } // mesh only on renderers without a readable atlas
         }
         const outfit=avatar.outfit?.current;
-        if(outfit&&!masks.has(outfit.image)){
-            try{masks.set(outfit.image,readAlpha(outfit.image));}catch{masks.set(outfit.image,null);}
-        }
+        const overlayHit = i => {
+            const layer = avatar.outfit?.overlayAt?.(i);
+            if (!layer) return;
+            const mask = maskFor(layer.image);
+            if (mask && covers(d, i, x, y, mask, layer.mesh))
+                return {part: layer.hitPart, side: sideOf('Nose')};
+        };
         const z=i=>outfit&&d.ids[i]==='Skirt'?17.5:d.renderOrders[i];
         const order = Array.from(d.ids.keys()).sort((a, b) => z(b) - z(a));
         for (const i of order) {
             if (d.opacities[i] < .18) continue;
             if (avatar.performanceRig.maid) {
+                const overlay = overlayHit(i);
+                if (overlay) return overlay;
                 const hand=avatar.waveHeart?.hands?.get(i);
                 if(hand!==undefined) {
                     if(hand && coversHand(hand,point)) return {part:'hand',side:d.ids[i].at(-1)};
@@ -101,7 +117,7 @@ export function createPetHitTest(avatar) {
             if(cloth===null)continue;
             if(cloth){
                 const hand=/^(Ink|Touch)/.test(d.ids[i]);
-                if(covers(d,i,x,y,masks.get(outfit.image),cloth)){
+                if(covers(d,i,x,y,maskFor(outfit.image),cloth)){
                     const part=hand?'hand':zone(d.ids[i]);
                     const side=part==='dress'?(x<0?'L':'R'):d.ids[i].at(-1);
                     return {part,side};
@@ -114,8 +130,19 @@ export function createPetHitTest(avatar) {
                 const b = im.getDrawableBounds(i, {});
                 const margin = d.ids[i] === 'Clip' ? 12 : 0;
                 if (point.x >= b.x - margin && point.x <= b.x + b.width + margin &&
-                    point.y >= b.y - margin && point.y <= b.y + b.height + margin)
+                    point.y >= b.y - margin && point.y <= b.y + b.height + margin) {
+                    // A visible hair bow takes precedence over the lettering's
+                    // enlarged tap target, but not over actual lettering ink.
+                    if (margin && avatar.performanceRig.maid && !covers(d, i, x, y, opaque)) {
+                        for (const fringe of ['BangL', 'BangR']) {
+                            const slot = d.ids.indexOf(fringe);
+                            if (slot < 0 || d.opacities[slot] < .18) continue;
+                            const bow = overlayHit(slot);
+                            if (bow) return bow;
+                        }
+                    }
                     return { part: d.ids[i] === 'Clip' ? 'clip' : 'ribbon' };
+                }
             }
             const part = zone(d.ids[i]);
             if (part && covers(d, i, x, y, opaque)) {
@@ -125,8 +152,7 @@ export function createPetHitTest(avatar) {
                 if (part === 'face' || part === 'hair' || part === 'dress') {
                     // Facial left/right is anatomical in this model. Compare
                     // against the live midline instead of the drawable suffix.
-                    const center = im.getDrawableBounds(d.ids.indexOf(part === 'dress' ? 'Belt' : 'Nose'), {});
-                    return { part, side: point.x < center.x + center.width / 2 ? 'L' : 'R' };
+                    return { part, side: sideOf(part === 'dress' ? 'Belt' : 'Nose') };
                 }
                 const isLeftHand = ['ApproachFingers', 'HalfOpenReach', 'PaintedCatch'].includes(id);
                 const side = isLeftHand || id.endsWith('L') ? 'L' : id.endsWith('R') ? 'R' : x < 0 ? 'L' : 'R';

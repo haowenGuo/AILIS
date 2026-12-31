@@ -267,7 +267,7 @@ export function attachFooting(avatar,art,wardrobe){
             }
             if(enabled && part.foot && part.kind==='Shoe'){
                 material??=footwearMaterial(gl,art,wardrobe?.images);
-                const foot=(wardrobe?.shoe(i)??part.foot).pose();
+                const foot=(wardrobe?.shoe?.(i)??part.foot).pose();
                 for(const contact of foot.contacts)brush?.draw(this,part,null,alpha,contact);
                 return material.draw(this,foot,alpha);
             }
@@ -277,6 +277,10 @@ export function attachFooting(avatar,art,wardrobe){
     };
     return {
         enable(value){enabled=value;},
+        overlayAt(index){
+            const layer=wardrobe?.layers.get(index);
+            if(layer?.overlay && layer.hitPart) return layer;
+        },
         shoeAt(index){
             const part=enabled && parts.get(index);
             return part?.kind==='Shoe' ? part.foot : undefined;
