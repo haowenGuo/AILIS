@@ -3,6 +3,10 @@ name: Release clean-install gate
 on:
   workflow_dispatch:
     inputs:
+      archive_183:
+        description: Verify and archive the current v1.8.3 release before its in-place reissue
+        type: boolean
+        default: false
       publish_native_run:
         description: Publish an accepted four-platform run without rebuilding (run ID)
         type: string
@@ -24,6 +28,25 @@ permissions:
   contents: read
 
 jobs:
+  archive-183:
+    if: inputs.archive_183
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the original tag and all 33 asset hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/reissue_183.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ailis-v183-original-2757256
+          path: original-183/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
   publish-native:
     if: inputs.publish_native_run != ''
     permissions:
@@ -89,7 +112,7 @@ jobs:
           compression-level: 0
           path: release-backup-v144/
   native-release:
-    if: ${{ !inputs.backup_only && !inputs.publish_verified_v144 && inputs.publish_native_run == '' }}
+    if: ${{ !inputs.archive_183 && !inputs.backup_only && !inputs.publish_verified_v144 && inputs.publish_native_run == '' }}
     name: Native package and offline acceptance - ${{ matrix.target }}
     strategy:
       fail-fast: false
